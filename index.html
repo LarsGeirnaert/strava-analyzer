@@ -84,6 +84,8 @@
                         Planner</span></button>
                 <button class="nav-btn" data-target="analysis"><i data-lucide="activity"></i><span
                         class="text">Analyse</span></button>
+                <button class="nav-btn" data-target="running"><i data-lucide="footprints"></i><span
+                        class="text">Hardlopen</span></button>
                 <button class="nav-btn" data-target="segment-builder"><i data-lucide="route"></i><span class="text">Mijn
                         Segmenten</span></button>
                 <button class="nav-btn" data-target="rankings"><i data-lucide="medal"></i><span
@@ -160,6 +162,13 @@
                                 <p id="total-rides" class="stat-value"><span class="skeleton skeleton-val"></span></p>
                             </div>
                         </div>
+                        <div class="dash-card stat-total pop-in" style="animation-delay: 0.35s;"
+                            onclick="switchTab('running')">
+                            <div class="dash-info">
+                                <h3>Hardlopen (km)</h3>
+                                <p id="total-run" class="stat-value">0</p>
+                            </div>
+                        </div>
                         <div class="dash-card action-card pop-in" style="animation-delay: 0.4s;"
                             onclick="triggerUpload()">
                             <i data-lucide="upload-cloud"
@@ -213,6 +222,12 @@
                                     Verwijderen</button>
                             </div>
                         </div>
+                        <select id="activity-sport-filter" class="input-select margin-bottom" style="width:auto;"
+                            onchange="filterActivities()">
+                            <option value="all">Alle activiteiten</option>
+                            <option value="ride">Alleen fietsen</option>
+                            <option value="run">Alleen hardlopen</option>
+                        </select>
                         <div class="input-group margin-bottom">
                             <input type="text" id="activity-search" class="search-bar" placeholder="Zoek op naam..."
                                 onkeyup="filterActivities()">
@@ -585,6 +600,40 @@
                                 id="sum-power">0 <small>W</small></span></div>
                     </div>
 
+                    <div class="summary-stats-grid" style="margin-top:16px;">
+                        <div class="summary-stat-box hidden" id="sum-hr-box"><span class="label">Gem.
+                                Hartslag</span><span class="value stat-value" id="sum-hr">0 <small>bpm</small></span>
+                        </div>
+                        <div class="summary-stat-box hidden" id="sum-maxhr-box"><span class="label">Max
+                                Hartslag</span><span class="value stat-value" id="sum-maxhr">0 <small>bpm</small></span>
+                        </div>
+                    </div>
+
+                    <div id="sum-hr-section" class="hidden">
+                        <h3 class="summary-section-title">Hartslagzones</h3>
+                        <div id="sum-hr-zones" class="hr-zones"></div>
+                        <small class="sub-text">Zones op basis van je max. hartslag (instellen in tab
+                            Hardlopen).</small>
+                    </div>
+
+                    <div id="sum-splits-section" class="hidden">
+                        <h3 class="summary-section-title">Run-statistieken &amp; splits</h3>
+                        <p id="sum-run-metrics" class="sub-text"></p>
+                        <small class="sub-text">Drift onder ~5% betekent dat je hartslag en tempo de hele run stabiel
+                            bleven (sterke aerobe basis). Efficiëntie = meter per minuut per hartslagslag: hoger is
+                            beter.</small>
+                        <div id="sum-splits-body" class="hidden">
+                            <div style="height:220px; position:relative; margin-top:10px;"><canvas
+                                    id="sum-splits-chart"></canvas></div>
+                            <div id="sum-splits-list" style="margin-top:10px;"></div>
+                        </div>
+                    </div>
+
+                    <button id="sum-sport-btn" class="btn-secondary btn-small margin-top"
+                        onclick="toggleSportForOpenRide()">Dit was een hardloopsessie</button>
+                    <button id="sum-z2-btn" class="btn-secondary btn-small margin-top hidden"
+                        onclick="toggleZone2ForOpenRide()">Markeer als zone 2-run</button>
+
                     <h3 class="summary-section-title">Jouw Positie (All-Time)</h3>
                     <div id="sum-badges" class="premium-badges-container"></div>
 
@@ -644,6 +693,24 @@
                                     class="stat-value"><span id="statPower">0</span> <small>W</small></span></div>
                         </div>
 
+                        <div class="stats-grid margin-bottom">
+                            <div class="stat-widget hidden" id="stat-hr-widget"><span class="stat-label">Gem.
+                                    Hartslag</span><span class="stat-value"><span id="statAvgHr">0</span>
+                                    <small>bpm</small></span></div>
+                            <div class="stat-widget hidden" id="stat-maxhr-widget"><span class="stat-label">Max
+                                    Hartslag</span><span class="stat-value"><span id="statMaxHr">0</span>
+                                    <small>bpm</small></span></div>
+                        </div>
+
+                        <div class="margin-bottom">
+                            <label class="stat-label" for="sport-select">Soort activiteit</label>
+                            <select id="sport-select" class="input-select full-width"
+                                onchange="setCurrentSport(this.value)">
+                                <option value="ride">Fietsrit</option>
+                                <option value="run">Hardlopen</option>
+                            </select>
+                        </div>
+
                         <div id="save-section" class="hidden margin-bottom">
                             <button id="save-cloud-btn" class="btn-success full-width"><i data-lucide="cloud-lightning"
                                     style="width:16px;height:16px;margin-right:6px;"></i> Rit Opslaan</button>
@@ -664,6 +731,239 @@
                             <canvas id="elevationChart"></canvas>
                         </div>
                     </main>
+                </div>
+            </div>
+
+            <div id="view-running" class="view-section hidden">
+                <div class="pad-view limit-width-large">
+                    <header class="view-header margin-bottom">
+                        <h2>Hardlopen &amp; Hartslag</h2>
+                    </header>
+
+                    <div class="dashboard-grid">
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Deze week (km)</h3>
+                                <p id="run-week-km" class="stat-value">0</p>
+                            </div>
+                        </div>
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Laatste 30 dagen (km)</h3>
+                                <p id="run-30d-km" class="stat-value">0</p>
+                            </div>
+                        </div>
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Aantal runs</h3>
+                                <p id="run-count" class="stat-value">0</p>
+                            </div>
+                        </div>
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Gem. tempo (/km)</h3>
+                                <p id="run-avg-pace" class="stat-value">–</p>
+                            </div>
+                        </div>
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Gem. hartslag (bpm)</h3>
+                                <p id="run-avg-hr" class="stat-value">–</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Weekdoel</h3>
+                        </div>
+                        <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
+                            <label class="sub-text">Afstand per week (km)
+                                <input type="number" id="goal-km-input" class="input-text" style="width:110px;" min="0"
+                                    step="1"></label>
+                            <label class="sub-text">Zone 2 per week (min)
+                                <input type="number" id="goal-z2-input" class="input-text" style="width:110px;" min="0"
+                                    step="5"></label>
+                            <button class="btn-primary" onclick="saveRunGoals()">Opslaan</button>
+                        </div>
+                        <div id="run-goal-bars"></div>
+                        <div id="run-load-warning" class="hidden"
+                            style="color:#f97316; margin:8px 0; font-size:0.9rem;"></div>
+                        <small class="sub-text">De zone 2-minuten tellen alleen van runs die je als zone 2-run hebt
+                            gelabeld.</small>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Hartslagzones</h3>
+                        </div>
+                        <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
+                            <label class="sub-text">Zones instellen
+                                <select id="hr-mode-select" class="input-select" onchange="onHrModeChange()">
+                                    <option value="auto">Automatisch (% van max.)</option>
+                                    <option value="custom">Handmatig (bpm)</option>
+                                </select></label>
+                            <label class="sub-text">Max. hartslag
+                                <input type="number" id="hr-max-input" class="input-text" style="width:110px;" min="120"
+                                    max="230"></label>
+                            <label class="sub-text">Rusthartslag
+                                <input type="number" id="hr-rest-input" class="input-text" style="width:110px;" min="30"
+                                    max="110"></label>
+                        </div>
+                        <div id="hr-custom-box" class="hidden" style="margin-bottom:12px;">
+                            <small class="sub-text">Vul de <strong>ondergrens</strong> van elke zone in (zoals in Garmin
+                                Connect).</small>
+                            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:8px;">
+                                <label class="sub-text">Zone 1 vanaf <input type="number" id="hr-z1-lo"
+                                        class="input-text" style="width:90px;"></label>
+                                <label class="sub-text">Zone 2 vanaf <input type="number" id="hr-z2-lo"
+                                        class="input-text" style="width:90px;"></label>
+                                <label class="sub-text">Zone 3 vanaf <input type="number" id="hr-z3-lo"
+                                        class="input-text" style="width:90px;"></label>
+                                <label class="sub-text">Zone 4 vanaf <input type="number" id="hr-z4-lo"
+                                        class="input-text" style="width:90px;"></label>
+                                <label class="sub-text">Zone 5 vanaf <input type="number" id="hr-z5-lo"
+                                        class="input-text" style="width:90px;"></label>
+                                <label class="sub-text">Max. hartslag <input type="number" id="hr-custom-max"
+                                        class="input-text" style="width:90px;"></label>
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:10px; margin-bottom:12px;">
+                            <button class="btn-primary" onclick="saveHrSettings()">Opslaan</button>
+                            <button class="btn-secondary" onclick="resetHrZones()">Terug naar automatisch</button>
+                        </div>
+                        <div id="hr-zone-ranges" class="hr-chips"></div>
+                        <small id="hr-sync-status" class="sub-text hidden" style="display:block; margin:8px 0;"></small>
+                        <small class="sub-text">Automatisch: Z1 50–60%, Z2 60–70%, Z3 70–80%, Z4 80–90%, Z5 90–100% van
+                            je max. hartslag. Je zones worden bewaard in je browser en na het opslaan automatisch
+                            op al je ritten met hartslag toegepast.</small>
+                    </div>
+
+                    <div class="recent-section section-spacing">
+                        <h3 class="margin-bottom">Beste prestaties</h3>
+                        <div id="run-best-efforts" class="dashboard-list"></div>
+                        <h3 class="margin-bottom" style="margin-top:20px;">Racevoorspeller</h3>
+                        <div id="run-predictor" class="dashboard-list"></div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Weekvolume &amp; tijd in zone 2</h3>
+                        </div>
+                        <div class="chart-wrapper" style="height:280px;"><canvas id="runWeeklyChart"></canvas></div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Aandeel zone 2 per run</h3>
+                        </div>
+                        <small class="sub-text">Hoeveel procent van elke run je in zone 2 zat. Groen = gelabeld als zone
+                            2-run, rood = gelabeld als geen zone 2, grijs = nog niet gelabeld (label ze in de lijst
+                            hieronder).</small>
+                        <small id="run-z2pct-empty" class="sub-text hidden" style="display:block; margin-top:8px;">Nog
+                            geen runs met hartslagzones.</small>
+                        <div class="chart-wrapper" style="height:280px;"><canvas id="runZ2PctChart"></canvas></div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Tempo vs hartslag (zone 2-runs)</h3>
+                        </div>
+                        <small class="sub-text">Alleen runs die je als zone 2-run hebt gelabeld. Daalt je tempo-lijn
+                            (sneller) terwijl je hartslag gelijk blijft? Dan word je fitter.</small>
+                        <small id="run-eff-empty" class="sub-text hidden" style="display:block; margin-top:8px;">Nog
+                            geen runs gelabeld als zone 2-run.</small>
+                        <div class="chart-wrapper" style="height:280px;"><canvas id="runEfficiencyChart"></canvas></div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Zone 2-voortgang</h3>
+                        </div>
+                        <small class="sub-text">Alleen runs die je als zone 2-run hebt gelabeld.</small>
+                        <small id="run-z2prog-empty" class="sub-text hidden" style="display:block; margin-top:8px;">Nog
+                            geen runs gelabeld als zone 2-run.</small>
+
+                        <h4 style="margin:16px 0 4px;">Aerobe efficiëntie</h4>
+                        <small class="sub-text">Meter per minuut per hartslagslag. Stijgende lijn = je loopt sneller bij
+                            dezelfde hartslag.</small>
+                        <div class="chart-wrapper" style="height:240px;"><canvas id="runEfChart"></canvas></div>
+
+                        <h4 style="margin:16px 0 4px;">Hartslagdrift</h4>
+                        <small class="sub-text">Groen ≤ 5%, oranje ≤ 8%, rood daarboven. Alleen runs vanaf 20 minuten
+                            in beweging.</small>
+                        <div class="chart-wrapper" style="height:240px;"><canvas id="runDriftChart"></canvas></div>
+
+                        <h4 style="margin:16px 0 4px;">Tempo in zone 2</h4>
+                        <small class="sub-text">Je gemiddelde tempo op de momenten dat je in zone 2 zat. Dalende lijn =
+                            sneller.</small>
+                        <div class="chart-wrapper" style="height:240px;"><canvas id="runZ2PaceChart"></canvas></div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Zoneverdeling per week</h3>
+                        </div>
+                        <small id="run-zone-split" class="sub-text"></small>
+                        <div class="chart-wrapper" style="height:280px;"><canvas id="runZoneWeeksChart"></canvas></div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Trainingsbelasting per week</h3>
+                        </div>
+                        <small class="sub-text">Minuten in elke zone vermenigvuldigd met het zonenummer (zone 4 telt
+                            dus 4x zo zwaar als zone 1).</small>
+                        <div class="chart-wrapper" style="height:280px;"><canvas id="runLoadChart"></canvas></div>
+                    </div>
+
+                    <div class="recent-section section-spacing">
+                        <h3 class="margin-bottom">Schoenen</h3>
+                        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
+                            <input type="text" id="shoe-name-input" class="input-text"
+                                placeholder="Naam van de schoenen" style="width:220px;">
+                            <button class="btn-primary" onclick="addShoe()">Toevoegen</button>
+                        </div>
+                        <div id="run-shoes-list" class="dashboard-list"></div>
+                        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:12px;">
+                            <small class="sub-text">Alle runs zonder schoen koppelen aan:</small>
+                            <select id="shoe-bulk-select" class="input-select"></select>
+                            <button class="btn-secondary btn-small" onclick="assignShoeToUnassigned()">Koppelen</button>
+                        </div>
+                        <small class="sub-text" style="display:block; margin-top:8px;">Oranje vanaf 600 km, rood vanaf
+                            800 km. Per run kies je de schoen in de lijst hieronder.</small>
+                    </div>
+
+                    <div class="recent-section section-spacing">
+                        <h3 class="margin-bottom">Zone 2-labels voorstellen</h3>
+                        <small id="run-suggest-info" class="sub-text" style="display:block; margin-bottom:8px;"></small>
+                        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                            <small class="sub-text">Zone 2-run als minstens</small>
+                            <input type="number" id="z2-suggest-threshold" class="input-text" style="width:80px;"
+                                value="70" min="1" max="100">
+                            <small class="sub-text">% van de run in zone 2 viel</small>
+                            <button id="run-suggest-btn" class="btn-secondary btn-small"
+                                onclick="applyZ2Suggestions()">Ongelabelde runs labelen</button>
+                        </div>
+                        <small class="sub-text" style="display:block; margin-top:8px;">Dit labelt alleen runs die nog
+                            geen label hebben. Daarna kun je ze per run nog aanpassen.</small>
+                    </div>
+
+                    <div class="recent-section section-spacing">
+                        <h3 class="margin-bottom">Mijn runs</h3>
+                        <div id="run-list" class="dashboard-list"></div>
+                    </div>
+
+                    <div class="chart-box wide section-spacing">
+                        <div class="chart-header">
+                            <h3>Eerder geüploade runs omzetten</h3>
+                        </div>
+                        <small class="sub-text">Hardloopsessies die je eerder als fietsrit hebt opgeslagen kun je hier
+                            omzetten.</small>
+                        <div style="margin:12px 0;"><button class="btn-secondary" onclick="findRunCandidates()">Zoek in
+                                mijn ritten</button></div>
+                        <div id="run-candidates" class="dashboard-list"></div>
+                    </div>
                 </div>
             </div>
 
@@ -868,6 +1168,7 @@
     <script src="auth.js"></script>
     <script src="ui.js"></script>
     <script src="app.js"></script>
+    <script src="running.js"></script>
 
     <!-- Render Lucide Icons -->
     <script>

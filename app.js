@@ -64,6 +64,8 @@ window.openRide = async function(activity) {
             const dbTime = activity.summary.durationSec || 0;
             const realTime = currentRideData.summary.durationSec || 0;
             
+            // Je eigen zone 2-label hoort niet bij de GPX en moet bewaard blijven
+            ['z2Run', 'shoe'].forEach(k => { if (activity.summary && activity.summary[k] !== undefined) currentRideData.summary[k] = activity.summary[k]; });
             activity.summary = currentRideData.summary;
             
             if (Math.abs(dbTime - realTime) > 60) {
@@ -162,7 +164,8 @@ async function handleFolderUpload(e) {
 }
 
 function processGPXAndRender(xmlString, fileName, isExistingRide = false, existingSummary = null) {
-    const data = parseGPXData(xmlString, fileName, isExistingRide);
+    // Bij een opgeslagen rit respecteren we de soort die al is vastgelegd (fiets / run)
+    const data = parseGPXData(xmlString, fileName, isExistingRide, existingSummary && existingSummary.type ? existingSummary.type : null);
     if (!data) return;
     currentRideData = data;
     updateMap(data.uiData.latlngs);
@@ -184,7 +187,8 @@ function processGPXAndRender(xmlString, fileName, isExistingRide = false, existi
         displayMaxSpeed
     );
 
-    updateChart(data.uiData.distances, data.uiData.elevations, data.uiData.speeds, data.uiData.powers);
+    updateChart(data.uiData.distances, data.uiData.elevations, data.uiData.speeds, data.uiData.powers, data.uiData.hr, data.summary.type);
+    if (window.updateRideExtras) window.updateRideExtras(data, isExistingRide);
 
     if(typeof updateSegmentsUI === 'function') updateSegmentsUI(data.summary.segments);
 
@@ -273,7 +277,7 @@ function smoothArray(data, windowSize) {
     });
 }
 
-function parseGPXData(xmlString, fileName, isExistingRide = false) {
+function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = null) {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlString, "text/xml");
 
@@ -290,6 +294,7 @@ function parseGPXData(xmlString, fileName, isExistingRide = false) {
 
     const latlngs = [], elevations = [], distances = [], times = [];
     let rawSpeeds = [], rawPowers = [];
+    let rawHr = []; // hartslag per punt (Garmin: <gpxtpx:hr>)
     let totalDist = 0, elevationGain = 0;
     let startTime = null, endTime = null;
     
@@ -310,6 +315,11 @@ function parseGPXData(xmlString, fileName, isExistingRide = false) {
         if (!isNaN(lat) && !isNaN(lon)) {
             const t = new Date(timeStr || new Date().getTime() + i*1000);
             latlngs.push([lat, lon]); elevations.push(ele); times.push(t);
+
+            // Hartslag uit de Garmin TrackPointExtension (namespace-onafhankelijk)
+            const hrNode = trkpts[i].getElementsByTagNameNS('*', 'hr')[0];
+            const hrVal = hrNode ? parseInt(hrNode.textContent, 10) : NaN;
+            rawHr.push(hrVal >= 30 && hrVal <= 230 ? hrVal : null);
 
             let currentSpeed = 0;
             let currentPower = 0;
@@ -370,11 +380,33 @@ function parseGPXData(xmlString, fileName, isExistingRide = false) {
         }
     }
 
-    const segments = calculateFastestSegments(distances, times);
-    
     // AANGEPAST: Gebruik nu movingTimeMs voor de gemiddelde snelheid!
     const movingHours = movingTimeMs / 3600000;
     const avgSpeed = movingHours > 0 ? totalDist / movingHours : 0;
+
+    // --- Soort activiteit: fiets of hardlopen ---
+    const typeTag = (xmlDoc.querySelector('trk > type') || xmlDoc.getElementsByTagName('type')[0])?.textContent || '';
+    const gpxName = xmlDoc.getElementsByTagName('name')[0]?.textContent || '';
+    const sport = forceType || (window.detectSport
+        ? window.detectSport(typeTag, `${gpxName} ${fileName}`, avgSpeed, rideMaxSpeed)
+        : 'ride');
+
+    // --- Hartslag: gaten opvullen, pieken uitfilteren (polsmeting kan "cadence lock" hebben) ---
+    let hrSmooth = [];
+    let avgHr = 0, maxHr = 0, hrZones = null;
+    const validHr = rawHr.filter(v => v !== null);
+    const hrMaxSetting = window.getHrSettings ? window.getHrSettings().max : 190;
+    if (validHr.length > Math.max(10, rawHr.length * 0.3)) {
+        let last = validHr[0];
+        const filled = rawHr.map(v => { if (v !== null) last = v; return last; });
+        hrSmooth = smoothArray(applyMedianFilter(filled, 5), 2).map(v => Math.round(v));
+        avgHr = Math.round(hrSmooth.reduce((s, v) => s + v, 0) / hrSmooth.length);
+        maxHr = Math.max(...hrSmooth);
+        hrZones = window.computeZoneSeconds ? window.computeZoneSeconds(hrSmooth, times, hrMaxSetting) : null;
+    }
+
+    const segments = calculateFastestSegments(distances, times, sport === 'run');
+    const runMetrics = (hrSmooth.length && window.computeRunMetrics) ? window.computeRunMetrics(hrSmooth, times, distances) : null;
 
     return {
         xmlString: xmlString,
@@ -388,19 +420,32 @@ function parseGPXData(xmlString, fileName, isExistingRide = false) {
             elapsedSec: (endTime - startTime) / 1000, // En de originele verstreken tijd voor de zekerheid
             rideDate: startTime ? startTime.toISOString() : new Date().toISOString(),
             segments: segments,
-            type: 'ride'
+            type: sport,
+            hasHr: hrSmooth.length > 0,
+            avgHr: avgHr || null,
+            maxHr: maxHr || null,
+            hrZones: hrZones,
+            hrZonesSig: hrSmooth.length && window.getZoneSig ? window.getZoneSig() : null,
+            hrDrift: runMetrics ? runMetrics.hrDrift : null,
+            z2Speed: runMetrics ? runMetrics.z2Speed : null,
+            metricsV: runMetrics ? window.METRICS_V : null,
+            hrMaxUsed: hrSmooth.length ? hrMaxSetting : null
         },
-        uiData: { latlngs, elevations, distances, speeds: smoothSpeeds, powers: smoothPowers, durationMs: movingTimeMs, times}
+        uiData: { latlngs, elevations, distances, speeds: smoothSpeeds, powers: smoothPowers, durationMs: movingTimeMs, times, hr: hrSmooth }
     };
 }
 
-function calculateFastestSegments(distances, times) {
+function calculateFastestSegments(distances, times, isRun = false) {
     const results = [];
     if (!distances || distances.length === 0) return results;
 
     const totalDist = distances[distances.length - 1];
 
-    for (let k = 5; k <= 100; k += 5) {
+    // Fiets: elke 5 km tot 100 km. Hardlopen: 1, 2, 3, 5 (benchmark), 10 km, halve/hele marathon...
+    const kList = isRun
+        ? [1, 2, 3, 5, 10, 15, 21.1, 30, 42.2]
+        : Array.from({ length: 20 }, (_, n) => (n + 1) * 5);
+    for (const k of kList) {
         if (totalDist < k) break;
 
         let bestTimeMs = Infinity;
@@ -476,7 +521,7 @@ function animatePathOnMap(latlngs, mapInstance, polylineRef) {
 }
 
 
-function updateChart(labels, elePoints, speedPoints, powerPoints) {
+function updateChart(labels, elePoints, speedPoints, powerPoints, hrPoints = null, sport = 'ride') {
     const chartEl = document.getElementById('elevationChart');
     if(!chartEl) return;
     const ctx = chartEl.getContext('2d');
@@ -485,6 +530,11 @@ function updateChart(labels, elePoints, speedPoints, powerPoints) {
     const filteredEle = elePoints.filter((_, i) => i % step === 0);
     const filteredSpeed = speedPoints ? speedPoints.filter((_, i) => i % step === 0) : [];
     const filteredPower = powerPoints ? powerPoints.filter((_, i) => i % step === 0) : [];
+    const isRun = sport === 'run';
+    const hasHr = !!(hrPoints && hrPoints.length > 0);
+    const filteredHr = hasHr ? hrPoints.filter((_, i) => i % step === 0) : [];
+    // Hardlopen: tempo (min/km) i.p.v. km/u; trage stukken (< 1,5 km/u) laten we weg
+    const plotSpeed = isRun ? filteredSpeed.map(s => (s > 1.5 ? Math.min(60 / s, 12) : null)) : filteredSpeed;
 
     if (elevationChart) elevationChart.destroy();
 
@@ -494,8 +544,9 @@ function updateChart(labels, elePoints, speedPoints, powerPoints) {
             labels: filteredLabels.map(d => parseFloat(d).toFixed(1)),
             datasets: [
                 { label: 'Hoogte (m)', data: filteredEle, borderColor: '#FC5200', backgroundColor: 'rgba(252,82,0,0.1)', fill: true, pointRadius: 0, borderWidth: 2, yAxisID: 'y', order: 3 },
-                { label: 'Snelheid (km/u)', data: filteredSpeed, borderColor: '#007bff', backgroundColor: 'transparent', fill: false, pointRadius: 0, borderWidth: 1.5, tension: 0.4, yAxisID: 'y1', order: 2 },
-                { label: 'Vermogen (W)', data: filteredPower, borderColor: '#6f42c1', backgroundColor: 'transparent', fill: false, pointRadius: 0, borderWidth: 1, tension: 0.4, yAxisID: 'y2', order: 1, hidden: true }
+                { label: isRun ? 'Tempo (min/km)' : 'Snelheid (km/u)', data: plotSpeed, spanGaps: true, borderColor: '#007bff', backgroundColor: 'transparent', fill: false, pointRadius: 0, borderWidth: 1.5, tension: 0.4, yAxisID: 'y1', order: 2 },
+                { label: 'Vermogen (W)', data: filteredPower, borderColor: '#6f42c1', backgroundColor: 'transparent', fill: false, pointRadius: 0, borderWidth: 1, tension: 0.4, yAxisID: 'y2', order: 1, hidden: true },
+                ...(hasHr ? [{ label: 'Hartslag (bpm)', data: filteredHr, borderColor: '#ef4444', backgroundColor: 'transparent', fill: false, pointRadius: 0, borderWidth: 1.5, tension: 0.3, yAxisID: 'y3', order: 0 }] : [])
             ]
         },
         options: {
@@ -507,10 +558,18 @@ function updateChart(labels, elePoints, speedPoints, powerPoints) {
             scales: {
                 x: { display: false },
                 y: { type: 'linear', display: true, position: 'left', title: {display:true, text:'Hoogte'} },
-                y1: { type: 'linear', display: true, position: 'right', grid: {drawOnChartArea:false}, title: {display:true, text:'Km/u'} },
-                y2: { type: 'linear', display: false, position: 'right', grid: {drawOnChartArea:false}, min: 0 }
+                y1: { type: 'linear', display: true, position: 'right', reverse: isRun, grid: {drawOnChartArea:false}, title: {display:true, text: isRun ? 'min/km' : 'Km/u'}, ticks: isRun ? { callback: v => window.fmtPaceMin(v) } : {} },
+                y2: { type: 'linear', display: false, position: 'right', grid: {drawOnChartArea:false}, min: 0 },
+                y3: { type: 'linear', display: hasHr, position: 'right', grid: {drawOnChartArea:false}, title: {display:true, text:'bpm'} }
             },
-            plugins: { legend: { display: true, labels: { boxWidth: 10 } } }
+            plugins: {
+                legend: { display: true, labels: { boxWidth: 10 } },
+                tooltip: { callbacks: { label: (c) => {
+                    if (c.parsed.y === null) return '';
+                    if (c.dataset.label.startsWith('Tempo')) return `Tempo: ${window.fmtPaceMin(c.parsed.y)} /km`;
+                    return `${c.dataset.label}: ${Math.round(c.parsed.y * 10) / 10}`;
+                } } }
+            }
         }
     });
 }
@@ -566,7 +625,7 @@ window.updateSegmentsUI = function(segments) {
         const div = document.createElement('div');
         div.className = 'segment-card clickable';
         div.dataset.dist = seg.distance;
-        div.innerHTML = `<span><strong>${seg.distance}km</strong></span> <span>${seg.speed.toFixed(1)} km/u</span>`;
+        div.innerHTML = `<span><strong>${seg.distance}km</strong></span> <span>${window.fmtSpeed(seg.speed, currentRideData && currentRideData.summary.type)}</span>`;
         div.onclick = () => { if (activeSegment === seg.distance) clearSegmentHighlight(); else highlightSegment(seg.startIdx, seg.endIdx, seg.distance); };
         list.appendChild(div);
     });
@@ -693,13 +752,14 @@ window.fixMaxSpeeds = async function() {
 
         let count = 0;
         for (const act of activities) {
-            if (act.summary.type === 'route') continue;
+            if (!isRide(act)) continue;
             const blob = await window.supabaseAuth.getActivityFile(act.id);
             const text = await blob.text();
             const freshData = parseGPXData(text, act.fileName, true);
 
             if (freshData && freshData.summary) {
                 const newSummary = freshData.summary;
+                ['z2Run', 'shoe'].forEach(k => { if (act.summary && act.summary[k] !== undefined) newSummary[k] = act.summary[k]; });
                 await window.supabaseAuth.updateActivitySummary(act.id, newSummary);
                 count++;
                 if(btn) btn.innerHTML = `Bezig... ${count}/${activities.length}`;
@@ -960,7 +1020,7 @@ function findGhostRide(currentRide) {
     
     // Zoek ritten die qua afstand max 2% afwijken
     const possibleGhosts = window.allActivitiesCache.filter(act => {
-        if (act.id === currentRide.id || act.summary.type === 'route') return false;
+        if (act.id === currentRide.id || !isRide(act)) return false;
         const actDist = parseFloat(act.summary.distanceKm);
         return Math.abs(actDist - dist) < (dist * 0.02); 
     });

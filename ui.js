@@ -164,6 +164,7 @@ window.switchTab = function(tabName) {
     if(tabName === 'dashboard') updateDashboard();
     if(tabName === 'recap') updateRecapView();
     if(tabName === 'rankings') loadRankings();
+    if(tabName === 'running' && window.updateRunningView) window.updateRunningView();
 };
 
 function initRouteMap() {
@@ -401,7 +402,7 @@ function predictAverageSpeed(distKm, elevM) {
     }
 
     if (window.allActivitiesCache && window.allActivitiesCache.length > 0) {
-        const rides = window.allActivitiesCache.filter(a => a.summary && a.summary.type !== 'route' && parseFloat(a.summary.distanceKm) > 5);
+        const rides = window.allActivitiesCache.filter(a => a.summary && isRide(a) && parseFloat(a.summary.distanceKm) > 5);
         
         if (rides.length > 0) {
             const ridesWithGrad = rides.map(r => {
@@ -553,7 +554,7 @@ async function updateDashboard() {
     document.getElementById('total-rides').innerHTML = loaders;
 
     allActivitiesCache = await window.supabaseAuth.listActivities();
-    const realRides = allActivitiesCache.filter(a => a.summary.type !== 'route');
+    const realRides = allActivitiesCache.filter(a => isRide(a));
 
     let d=0, e=0;
     realRides.forEach(a => {
@@ -564,6 +565,7 @@ async function updateDashboard() {
     animateValue("total-dist", 0, d, 1000, "");
     animateValue("total-elev", 0, e, 1000, "");
     document.getElementById('total-rides').innerText = realRides.length;
+    if (window.updateRunDashboardCard) window.updateRunDashboardCard(allActivitiesCache);
 
     const hour = new Date().getHours();
     let greeting = "Goedenacht";
@@ -575,7 +577,7 @@ async function updateDashboard() {
     
     document.getElementById('welcome-msg').innerText = `${greeting}, ${name}.`;
 
-    document.getElementById('streak-count').innerText = calculateWeeklyStreak(realRides);
+    document.getElementById('streak-count').innerText = calculateWeeklyStreak(allActivitiesCache.filter(a => a.summary.type !== 'route'));
 
     if (typeof currentCalDate === 'undefined') window.currentCalDate = new Date();
     renderCalendar(currentCalDate.getMonth(), currentCalDate.getFullYear());
@@ -598,7 +600,7 @@ async function updateRecapView() {
     else { monthSelect.disabled = false; monthSelect.style.opacity = '1'; }
 
     const filtered = allActivitiesCache.filter(act => {
-        if (act.summary.type === 'route') return false;
+        if (!isRide(act)) return false;
         const d = new Date(act.summary.rideDate);
         const yearMatch = selYear === 'all' || d.getFullYear() === parseInt(selYear);
         const monthMatch = (selYear === 'all' || selMonth === 'all') ? true : d.getMonth() === parseInt(selMonth);
@@ -733,6 +735,9 @@ window.changeActivityPage = function(dir) {
 function renderActivityListBasedOnView() {
     let list = allActivitiesCache || [];
     list = list.filter(a => !a.summary || a.summary.type !== 'route');
+    const sportFilter = document.getElementById('activity-sport-filter')?.value || 'all';
+    if (sportFilter === 'ride') list = list.filter(a => isRide(a));
+    else if (sportFilter === 'run') list = list.filter(a => isRun(a));
 
     const term = document.getElementById('activity-search').value.toLowerCase();
     if (term) {
@@ -850,7 +855,7 @@ window.renderActivityList = function(acts) {
     const fragment = document.createDocumentFragment();
 
     acts.forEach(act => {
-        const typeLabel = act.summary.type === 'route' ? 'Route' : 'Rit';
+        const typeLabel = act.summary.type === 'route' ? 'Route' : act.summary.type === 'run' ? 'Run' : 'Rit';
         const detail = act.summary.type === 'route'
             ? 'Geplande Route'
             : new Date(act.summary.rideDate).toLocaleDateString();
@@ -862,7 +867,7 @@ window.renderActivityList = function(acts) {
             <div style="flex:1; display:flex; justify-content:space-between; align-items:center; cursor:pointer;" class="clickable-area">
                 <div style="display:flex; flex-direction:column; margin-left:16px;">
                     <strong style="color:var(--text-main); font-weight:600;">${escapeHtml(act.fileName)}</strong>
-                    <small class="sub-text">${typeLabel} • ${detail}</small>
+                    <small class="sub-text">${typeLabel} • ${detail}${window.activityExtraInfo ? window.activityExtraInfo(act) : ''}</small>
                 </div>
                 <span class="primary-text">${parseFloat(act.summary.distanceKm).toFixed(1)} km</span>
             </div>
@@ -923,14 +928,14 @@ window.renderYTDChart = function(activities) {
     const yearlyData = {};
 
     activities.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const year = new Date(act.summary.rideDate).getFullYear();
         if (!yearlyData[year]) yearlyData[year] = new Array(12).fill(0);
     });
     if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
 
     activities.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const d = new Date(act.summary.rideDate);
         yearlyData[d.getFullYear()][d.getMonth()] += parseFloat(act.summary.distanceKm) || 0;
     });
@@ -970,14 +975,14 @@ window.renderMonthlyComparisonChart = function(activities) {
     const yearlyData = {};
 
     activities.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const y = new Date(act.summary.rideDate).getFullYear();
         if (!yearlyData[y]) yearlyData[y] = new Array(12).fill(0);
     });
     if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
 
     activities.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const d = new Date(act.summary.rideDate);
         yearlyData[d.getFullYear()][d.getMonth()] += parseFloat(act.summary.distanceKm) || 0;
     });
@@ -1186,7 +1191,7 @@ window.switchRankingTab = async function(tab) {
 
 function renderTrendGraph(activities, key, tableId, chartId, filterId, label) {
     const fv = document.getElementById(filterId)?.value || 'all';
-    let r = [...activities.filter(a => a.summary.type !== 'route')].sort((a, b) => {
+    let r = [...activities.filter(a => isRide(a))].sort((a, b) => {
         const valA = parseFloat(a.summary[key]) || 0;
         const valB = parseFloat(b.summary[key]) || 0;
         return valB - valA;
@@ -1482,7 +1487,7 @@ function calculateSufferScores() {
     let maxRaw = 0;
 
     allActivitiesCache.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const dist = parseFloat(act.summary.distanceKm) || 0;
         const elev = parseFloat(act.summary.elevationGain) || 0;
         const spd = parseFloat(act.summary.avgSpeed) || 0;
@@ -1492,7 +1497,7 @@ function calculateSufferScores() {
     });
 
     allActivitiesCache.forEach(act => {
-        if (act.summary.type === 'route') { act.summary.sufferScore = 0; return; }
+        if (!isRide(act)) { act.summary.sufferScore = 0; return; }
         if (maxRaw === 0) { act.summary.sufferScore = 0; } 
         else {
             let scaled = (act.rawSuffer / maxRaw) * 100;
@@ -1518,7 +1523,7 @@ window.updatePremiumRideHeader = function(act) {
     badgesContainer.innerHTML = '';
 
     if (!allActivitiesCache) return;
-    const rides = allActivitiesCache.filter(a => a.summary.type !== 'route');
+    const rides = allActivitiesCache.filter(a => a.summary.type !== 'route' && (a.summary.type === 'run') === (act.summary.type === 'run'));
     let badgesHTML = '';
 
     const createBadge = (index, total, label) => {
@@ -1589,7 +1594,7 @@ window.populateRideSummary = function(act) {
     const badgesContainer = document.getElementById('sum-badges');
     badgesContainer.innerHTML = '';
     if (allActivitiesCache) {
-        const rides = allActivitiesCache.filter(a => a.summary.type !== 'route');
+        const rides = allActivitiesCache.filter(a => a.summary.type !== 'route' && (a.summary.type === 'run') === (act.summary.type === 'run'));
         const createBadge = (index, label) => {
             if (index === -1) return '';
             const rank = index + 1;
@@ -1638,7 +1643,7 @@ function renderMonthlyComparisonChart(activities) {
     const yearlyData = {};
 
     activities.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const y = new Date(act.summary.rideDate).getFullYear();
         if (!yearlyData[y]) yearlyData[y] = new Array(12).fill(0);
     });
@@ -1646,7 +1651,7 @@ function renderMonthlyComparisonChart(activities) {
     if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
 
     activities.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const d = new Date(act.summary.rideDate);
         yearlyData[d.getFullYear()][d.getMonth()] += parseFloat(act.summary.distanceKm) || 0;
     });
@@ -1725,7 +1730,7 @@ window.loadRankings = async function(distArg) {
     let rankingData = [];
 
     allActivitiesCache.forEach(act => {
-        if (act.summary.type === 'route') return;
+        if (!isRide(act)) return;
         const rideElev = parseFloat(act.summary.elevationGain) || 0;
         if (rideElev > maxElev) return;
 
@@ -1965,7 +1970,7 @@ window.openPublicProfile = async function(userId, displayName) {
 
         if (error) throw error;
 
-        const realRides = data.filter(a => a.summary && a.summary.type !== 'route');
+        const realRides = data.filter(a => a.summary && isRide(a));
 
         let dist = 0; let elev = 0;
         realRides.forEach(r => {
@@ -2055,7 +2060,7 @@ function sqSplitAtJumps(coords, maxJumpM) {
         cur.push(coords[i]);
     }
     segs.push(cur);
-
+    
     const out = [];
     for (let k = 0; k < segs.length; k++) {
         const sg = segs[k];

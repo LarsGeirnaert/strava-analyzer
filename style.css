@@ -1139,3 +1139,17 @@ input[type=range]::-webkit-slider-runnable-track {
 input[type=range]:focus {
     outline: none;
 }
+
+/* ==========================================================================
+   HARTSLAG & HARDLOPEN
+   ========================================================================== */
+.hr-zones { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+.hr-zone-row { display: grid; grid-template-columns: 150px 1fr 70px; gap: 12px; align-items: center; padding: 6px 8px; border-radius: 10px; }
+.hr-zone-row.hr-zone-2 { background: var(--hover-bg); border: 1px solid var(--border-color); }
+.hr-zone-label { font-size: 0.9rem; line-height: 1.25; color: var(--text-main); }
+.hr-zone-bar-wrap { height: 14px; background: var(--input-bg); border-radius: 7px; overflow: hidden; }
+.hr-zone-bar { height: 100%; border-radius: 7px; transition: width 0.6s ease; min-width: 2px; }
+.hr-zone-time { text-align: right; font-size: 0.9rem; color: var(--text-main); }
+.hr-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.hr-chip { border: 1px solid; border-radius: 999px; padding: 4px 12px; font-size: 0.85rem; color: var(--text-main); }
+@media (max-width: 600px) { .hr-zone-row { grid-template-columns: 110px 1fr 60px; gap: 8px; } }
