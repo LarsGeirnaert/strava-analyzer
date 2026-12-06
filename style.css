@@ -1153,3 +1153,98 @@ input[type=range]:focus {
 .hr-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .hr-chip { border: 1px solid; border-radius: 999px; padding: 4px 12px; font-size: 0.85rem; color: var(--text-main); }
 @media (max-width: 600px) { .hr-zone-row { grid-template-columns: 110px 1fr 60px; gap: 8px; } }
+/* ==========================================================================
+   HARDLOPEN – overzichtelijke indeling (tabs, kaarten, lijsten)
+   ========================================================================== */
+.run-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px; margin-bottom: 24px; }
+.run-kpis .dash-card { padding: 20px 22px; }
+.run-kpis .dash-card:hover { transform: translateY(-3px); }
+.run-kpis .dash-info h3 { font-size: 0.72rem; margin-bottom: 6px; }
+.run-kpis .dash-info p { font-size: 1.9rem; }
+.run-unit { margin-left: 6px; color: var(--text-muted); font-weight: 700; font-size: 0.8rem; }
+
+.run-tabs {
+    display: flex; gap: 6px; margin-bottom: 24px; padding: 5px;
+    background: var(--hover-bg); border: 1px solid var(--border-color);
+    border-radius: 100px; overflow-x: auto; width: fit-content; max-width: 100%;
+}
+.run-tab-btn {
+    background: transparent; border: none; cursor: pointer; white-space: nowrap;
+    padding: 9px 22px; border-radius: 100px; font-size: 0.92rem; font-weight: 700;
+    color: var(--text-nav); transition: var(--transition-fast, all 0.2s);
+}
+.run-tab-btn:hover { color: var(--text-main); }
+.run-tab-btn.active { background: var(--primary-gradient); color: #fff; box-shadow: 0 4px 14px var(--primary-glow); }
+
+.run-tab { display: flex; flex-direction: column; gap: 20px; }
+.run-tab.hidden { display: none !important; }
+
+.run-card {
+    background: var(--bg-card); border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg); padding: 24px 28px; box-shadow: var(--shadow-sm);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    min-width: 0;
+}
+.run-card > h3 { font-size: 1.1rem; font-weight: 800; margin-bottom: 6px; color: var(--text-main); }
+.run-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+
+.run-hint { font-size: 0.85rem; line-height: 1.5; color: var(--text-nav); margin: 4px 0 12px; max-width: 80ch; }
+.run-warning {
+    margin: 12px 0; padding: 12px 16px; border-radius: var(--radius-sm); font-size: 0.9rem; line-height: 1.5;
+    color: #fdba74; background: rgba(249,115,22,0.12); border: 1px solid rgba(249,115,22,0.4);
+}
+
+.run-chart { position: relative; height: 300px; margin-top: 12px; }
+.run-chart-sm { height: 240px; }
+
+/* Formulieren */
+.run-form { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; margin: 12px 0; }
+.run-field { display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; font-weight: 600; color: var(--text-nav); }
+.run-field .input-text, .run-field .input-select { width: 200px; max-width: 100%; padding: 10px 14px; font-size: 0.95rem; }
+.run-field-sm .input-text { width: 100px; }
+
+/* Lijsten */
+.run-card .dashboard-list { box-shadow: none; background: transparent; border: 1px solid var(--border-color); margin-top: 8px; }
+.run-row { gap: 16px; padding: 14px 18px; }
+.run-row.clickable, .run-item.clickable { cursor: pointer; }
+.run-row-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.run-row-left strong, .run-item-title { color: var(--text-main); }
+.run-row-left small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-row-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+.run-row-main { color: var(--primary); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+
+.run-item { flex-direction: column; align-items: stretch; gap: 10px; padding: 16px 18px; }
+.run-item:hover { padding-left: 18px; }
+.run-item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.run-item-title { font-size: 1rem; word-break: break-word; }
+.run-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.run-chip {
+    font-size: 0.78rem; padding: 3px 10px; border-radius: 999px; color: var(--text-main);
+    background: var(--hover-bg); border: 1px solid var(--border-color); white-space: nowrap;
+}
+.run-item-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.z2-btn.is-yes { background: #22c55e; color: #04210f; border-color: #22c55e; }
+.z2-btn.is-no { background: #64748b; color: #fff; border-color: #64748b; }
+
+/* Weekdoel-balken */
+.run-goal { margin-bottom: 16px; }
+.run-goal-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.run-goal-head strong { color: var(--text-main); }
+.run-bar { height: 10px; border-radius: 6px; background: rgba(148,163,184,0.25); overflow: hidden; }
+.run-bar-fill { height: 100%; border-radius: 6px; transition: width 0.6s ease; }
+
+/* Zone-chips leesbaar */
+.hr-chip { background: var(--hover-bg); }
+
+@media (max-width: 900px) {
+    .run-grid-2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+    .run-card { padding: 18px; }
+    .run-tabs { width: 100%; }
+    .run-field, .run-field .input-text, .run-field .input-select { width: 100%; }
+    .run-field-sm { width: calc(50% - 7px); }
+    .run-field-sm .input-text { width: 100%; }
+    .run-chart { height: 240px; }
+    .run-kpis .dash-info p { font-size: 1.6rem; }
+}

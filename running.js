@@ -371,6 +371,49 @@
     // ------------------------------------------------------------------
     let runCharts = {};
 
+    // Grafiekteksten leesbaar maken in elk thema (Chart.js gebruikt standaard donkergrijs)
+    function applyChartTheme() {
+        if (typeof Chart === 'undefined') return;
+        const cs = getComputedStyle(document.documentElement);
+        const txt = (cs.getPropertyValue('--text-nav') || '').trim() || '#94a3b8';
+        Chart.defaults.color = txt;
+        Chart.defaults.borderColor = 'rgba(148,163,184,0.18)';
+        Chart.defaults.font.family = "'Inter', -apple-system, sans-serif";
+        Chart.defaults.font.size = 12;
+        Chart.defaults.plugins.legend.position = 'bottom';
+        Chart.defaults.plugins.legend.labels.usePointStyle = true;
+        Chart.defaults.plugins.legend.labels.boxWidth = 8;
+        Chart.defaults.plugins.legend.labels.padding = 16;
+        Chart.defaults.plugins.tooltip.padding = 10;
+        Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(2,6,23,0.92)';
+        Chart.defaults.plugins.tooltip.titleColor = '#F8FAFC';
+        Chart.defaults.plugins.tooltip.bodyColor = '#E2E8F0';
+        Chart.defaults.plugins.tooltip.borderColor = 'rgba(148,163,184,0.3)';
+        Chart.defaults.plugins.tooltip.borderWidth = 1;
+    }
+    applyChartTheme();
+    // Bij themawissel opnieuw instellen en grafieken opnieuw tekenen
+    new MutationObserver(() => {
+        applyChartTheme();
+        const v = document.getElementById('view-running');
+        if (v && !v.classList.contains('hidden')) window.updateRunningView({ keepInputs: true });
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    // Subtabs binnen "Hardlopen"
+    window.switchRunTab = function (name) {
+        document.querySelectorAll('.run-tab').forEach(el => el.classList.toggle('hidden', el.id !== 'run-tab-' + name));
+        document.querySelectorAll('.run-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.runTab === name));
+        try { localStorage.setItem('run_tab', name); } catch (e) { /* negeren */ }
+        // Grafieken in een verborgen tab hebben geen breedte gehad; nu opnieuw meten
+        requestAnimationFrame(() => Object.values(runCharts).forEach(c => { if (c) c.resize(); }));
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+        let saved = 'overview';
+        try { saved = localStorage.getItem('run_tab') || 'overview'; } catch (e) { /* negeren */ }
+        if (!document.getElementById('run-tab-' + saved)) saved = 'overview';
+        window.switchRunTab(saved);
+    });
+
     // Toon/verberg de handmatige invoer en vul die met de huidige grenzen
     window.onHrModeChange = function () {
         const custom = document.getElementById('hr-mode-select').value === 'custom';
@@ -484,18 +527,15 @@
         } else {
             rows.forEach(r => {
                 const div = document.createElement('div');
-                div.className = 'dash-list-item';
-                div.style.cursor = 'pointer';
+                div.className = 'dash-list-item run-row clickable';
                 div.innerHTML = `
-                    <div style="flex:1; display:flex; justify-content:space-between; align-items:center;">
-                        <div style="display:flex; flex-direction:column;">
-                            <strong style="color:var(--text-main);">${r.k === 5 ? '★ ' : ''}${r.k} km</strong>
-                            <small class="sub-text">${new Date(r.act.summary.rideDate).toLocaleDateString('nl-NL')} • ${escapeHtml(r.act.fileName)}</small>
-                        </div>
-                        <div style="text-align:right;">
-                            <span class="primary-text"><strong>${fmtDuration(r.seg.timeMs / 1000)}</strong></span><br>
-                            <small class="sub-text">${window.fmtSpeed(r.seg.speed, 'run')}</small>
-                        </div>
+                    <div class="run-row-left">
+                        <strong>${r.k === 5 ? '★ ' : ''}${r.k} km</strong>
+                        <small class="sub-text">${new Date(r.act.summary.rideDate).toLocaleDateString('nl-NL')} • ${escapeHtml(r.act.fileName)}</small>
+                    </div>
+                    <div class="run-row-right">
+                        <strong class="run-row-main">${fmtDuration(r.seg.timeMs / 1000)}</strong>
+                        <small class="sub-text">${window.fmtSpeed(r.seg.speed, 'run')}</small>
                     </div>`;
                 div.addEventListener('click', () => { window.switchTab('analysis'); window.openRide(r.act); });
                 bestEl.appendChild(div);
@@ -522,8 +562,8 @@
                 data: {
                     labels: weeks.map(w => w.start.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })),
                     datasets: [
-                        { type: 'bar', label: 'Afstand (km)', data: weeks.map(w => +w.km.toFixed(1)), backgroundColor: 'rgba(0,240,255,0.55)', borderRadius: 6, yAxisID: 'y', order: 2 },
-                        { type: 'line', label: 'Tijd in zone 2 (min, alleen zone 2-runs)', data: weeks.map(w => Math.round(w.z2)), borderColor: '#22c55e', backgroundColor: '#22c55e', tension: 0.3, yAxisID: 'y1', order: 1 }
+                        { type: 'bar', label: 'Afstand (km)', data: weeks.map(w => +w.km.toFixed(1)), backgroundColor: 'rgba(0,240,255,0.6)', borderRadius: 6, yAxisID: 'y', order: 2 },
+                        { type: 'line', label: 'Zone 2 (min)', data: weeks.map(w => Math.round(w.z2)), borderColor: '#22c55e', backgroundColor: '#22c55e', tension: 0.3, yAxisID: 'y1', order: 1 }
                     ]
                 },
                 options: {
@@ -613,48 +653,38 @@
         if (!runs.length) {
             listEl.innerHTML = '<div class="empty-state">Nog geen runs.</div>';
         } else {
-            const shoeList = shoeNames(runs);
             runs.slice(0, 50).forEach(a => {
                 const s = a.summary;
                 const share = z2Share(a);
                 const v = s.z2Run;
+                const load = loadOf(a);
+                const chips = [
+                    new Date(s.rideDate).toLocaleDateString('nl-NL'),
+                    fmtDuration(s.durationSec),
+                    s.avgHr ? `♥ ${s.avgHr} (max ${s.maxHr})` : null,
+                    share !== null ? `${Math.round(share)}% in Z2` : null,
+                    load !== null ? `Belasting ${load}` : null
+                ].filter(Boolean).map(x => `<span class="run-chip">${x}</span>`).join('');
                 const div = document.createElement('div');
-                div.className = 'dash-list-item';
-                div.style.cursor = 'pointer';
+                div.className = 'dash-list-item run-item clickable';
                 div.innerHTML = `
-                    <div style="flex:1; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                        <div style="display:flex; flex-direction:column;">
-                            <strong style="color:var(--text-main);">${escapeHtml(a.fileName)}</strong>
-                            <small class="sub-text">${new Date(s.rideDate).toLocaleDateString('nl-NL')} • ${fmtDuration(s.durationSec)}${s.avgHr ? ` • ♥ ${s.avgHr} (max ${s.maxHr})` : ''}${share !== null ? ` • ${Math.round(share)}% in Z2` : ''}${loadOf(a) !== null ? ` • Belasting ${loadOf(a)}` : ''}</small>
-                            <div style="display:flex; gap:6px; margin-top:6px;">
-                                <button type="button" class="btn-secondary btn-small z2-btn" data-v="1"
-                                    style="${v === true ? 'background:#22c55e; color:#000; border-color:#22c55e;' : ''}">Zone 2</button>
-                                <button type="button" class="btn-secondary btn-small z2-btn" data-v="0"
-                                    style="${v === false ? 'background:#64748b; color:#fff; border-color:#64748b;' : ''}">Geen zone 2</button>
-                                ${shoeList.length ? `<select class="input-select shoe-select" style="padding:2px 6px; font-size:0.8rem;">
-                                    <option value="">– schoen –</option>
-                                    ${shoeList.map(n => `<option value="${escapeHtml(n)}" ${s.shoe === n ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
-                                </select>` : ''}
-                            </div>
-                        </div>
-                        <div style="text-align:right;">
-                            <span class="primary-text"><strong>${parseFloat(s.distanceKm).toFixed(2)} km</strong></span><br>
+                    <div class="run-item-top">
+                        <strong class="run-item-title">${escapeHtml(a.fileName)}</strong>
+                        <div class="run-row-right">
+                            <strong class="run-row-main">${parseFloat(s.distanceKm).toFixed(2)} km</strong>
                             <small class="sub-text">${window.fmtSpeed(s.avgSpeed, 'run')}</small>
                         </div>
+                    </div>
+                    <div class="run-chips">${chips}</div>
+                    <div class="run-item-actions">
+                        <button type="button" class="btn-secondary btn-small z2-btn ${v === true ? 'is-yes' : ''}" data-v="1">Zone 2</button>
+                        <button type="button" class="btn-secondary btn-small z2-btn ${v === false ? 'is-no' : ''}" data-v="0">Geen zone 2</button>
                     </div>`;
                 div.addEventListener('click', () => { window.switchTab('analysis'); window.openRide(a); });
                 div.querySelectorAll('.z2-btn').forEach(b => b.addEventListener('click', e => {
                     e.stopPropagation();
                     window.setZone2Label(a.id, b.dataset.v === '1');
                 }));
-                const shoeSel = div.querySelector('.shoe-select');
-                if (shoeSel) {
-                    shoeSel.addEventListener('click', e => e.stopPropagation());
-                    shoeSel.addEventListener('change', async () => {
-                        await saveRunFields([a], { shoe: shoeSel.value || null });
-                        window.updateRunningView({ keepInputs: true });
-                    });
-                }
                 listEl.appendChild(div);
             });
         }
@@ -680,7 +710,7 @@
             return;
         }
         box.innerHTML = runCandidates.map((a, i) => `
-            <label class="dash-list-item" style="cursor:pointer;">
+            <label class="dash-list-item run-row clickable">
                 <input type="checkbox" class="list-checkbox run-cand-check" data-i="${i}" checked>
                 <div style="margin-left:16px; display:flex; flex-direction:column;">
                     <strong style="color:var(--text-main);">${escapeHtml(a.fileName)}</strong>
@@ -804,7 +834,7 @@
 
     // ------------------------------------------------------------------
     // 9. EXTRA'S: statistieken per run, weekdoel, racevoorspeller, belasting,
-    //    zone 2-voortgang, schoenen, label-suggesties, splits
+    //    zone 2-voortgang, label-suggesties, splits
     // ------------------------------------------------------------------
     window.METRICS_V = 1; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
 
@@ -841,7 +871,6 @@
     };
 
     const WEEK_MS = 7 * 86400000;
-    const SHOE_WARN = 600, SHOE_MAX = 800;
     const getRuns = () => ((typeof allActivitiesCache !== 'undefined' && allActivitiesCache) || []).filter(isRun);
     const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; } };
     const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
@@ -914,7 +943,6 @@
             () => renderZoneWeeks(weeks),
             () => renderLoadWeeks(weeks),
             () => renderZ2Progress(runs),
-            () => renderShoes(runs),
             () => renderSuggest(runs)
         ].forEach(f => { try { f(); } catch (e) { console.error(e); } });
     }
@@ -945,10 +973,9 @@
             const pct = goal > 0 ? Math.min(100, (val / goal) * 100) : 0;
             const valTxt = val.toFixed(unit === 'km' ? 1 : 0);
             const txt = goal > 0 ? `${valTxt} / ${goal} ${unit}${val >= goal ? ' ✓' : ''}` : `${valTxt} ${unit} (geen doel ingesteld)`;
-            return `<div style="margin-bottom:12px;">
-                <div style="display:flex; justify-content:space-between;"><strong>${label}</strong><span class="sub-text">${txt}</span></div>
-                <div style="height:10px; border-radius:6px; background:rgba(148,163,184,0.25); overflow:hidden; margin-top:4px;">
-                    <div style="height:100%; width:${pct.toFixed(1)}%; background:${color};"></div></div></div>`;
+            return `<div class="run-goal">
+                <div class="run-goal-head"><strong>${label}</strong><span class="sub-text">${txt}</span></div>
+                <div class="run-bar"><div class="run-bar-fill" style="width:${pct.toFixed(1)}%; background:${color};"></div></div></div>`;
         };
         el.innerHTML = row('Afstand deze week', km, g.km, 'km', '#00F0FF') + row('Zone 2 deze week', z2, g.z2, 'min', '#22c55e');
 
@@ -984,11 +1011,10 @@
         const targets = [{ k: 5, l: '5 km' }, { k: 10, l: '10 km' }, { k: 21.0975, l: 'Halve marathon' }, { k: 42.195, l: 'Marathon' }];
         el.innerHTML = targets.map(t => {
             const sec = baseSec * Math.pow(t.k / baseK, 1.06);
-            return `<div class="dash-list-item"><div style="flex:1; display:flex; justify-content:space-between; align-items:center;">
-                <strong style="color:var(--text-main);">${t.l}</strong>
-                <div style="text-align:right;"><span class="primary-text"><strong>${fmtDuration(sec)}</strong></span><br>
-                <small class="sub-text">${window.fmtPaceMin(sec / 60 / t.k)} /km</small></div></div></div>`;
-        }).join('') + `<small class="sub-text" style="display:block; margin-top:8px;">Gebaseerd op je beste ${baseK} km (${fmtDuration(baseSec)}, ${fmtDay(base.act.summary.rideDate)})${recent.length ? ' van de laatste 120 dagen' : ''}, met de formule van Riegel. Voor de marathon is dit optimistisch als je weinig lange duurlopen doet.</small>`;
+            return `<div class="dash-list-item run-row"><div class="run-row-left"><strong>${t.l}</strong></div>
+                <div class="run-row-right"><strong class="run-row-main">${fmtDuration(sec)}</strong>
+                <small class="sub-text">${window.fmtPaceMin(sec / 60 / t.k)} /km</small></div></div>`;
+        }).join('') + `<p class="run-hint">Gebaseerd op je beste ${baseK} km (${fmtDuration(baseSec)}, ${fmtDay(base.act.summary.rideDate)})${recent.length ? ' van de laatste 120 dagen' : ''}, met de formule van Riegel. Voor de marathon is dit optimistisch als je weinig lange duurlopen doet.</p>`;
     }
 
     // ---------- Weekgrafieken: zoneverdeling + belasting ----------
@@ -1084,65 +1110,6 @@
                 plugins: { tooltip: { callbacks: { title: tooltipTitle(pRuns), label: c => `${c.dataset.label}: ${window.fmtPaceMin(c.parsed.y)} /km` } } }
             }
         });
-    }
-
-    // ---------- Schoenen ----------
-    function shoeNames(runs) {
-        const set = new Set(lsGet('run_shoes', []));
-        (runs || []).forEach(a => { if (a.summary.shoe) set.add(a.summary.shoe); });
-        return [...set];
-    }
-
-    window.addShoe = function () {
-        const inp = document.getElementById('shoe-name-input');
-        const name = ((inp && inp.value) || '').trim();
-        if (!name) return;
-        const list = lsGet('run_shoes', []);
-        if (!list.includes(name)) { list.push(name); lsSet('run_shoes', list); }
-        inp.value = '';
-        window.updateRunningView({ keepInputs: true });
-    };
-
-    window.assignShoeToUnassigned = async function () {
-        const name = document.getElementById('shoe-bulk-select').value;
-        if (!name) { toast('Kies eerst een schoen.', 'error'); return; }
-        const targets = getRuns().filter(a => !a.summary.shoe);
-        if (!targets.length) { toast('Alle runs hebben al een schoen.'); return; }
-        if (!confirm(`${targets.length} run(s) zonder schoen koppelen aan "${name}"?`)) return;
-        const fail = await saveRunFields(targets, { shoe: name });
-        toast(fail ? `${targets.length - fail} gelukt, ${fail} mislukt` : `${targets.length} run(s) gekoppeld`, fail ? 'error' : 'success');
-        window.updateRunningView({ keepInputs: true });
-    };
-
-    function renderShoes(runs) {
-        const el = document.getElementById('run-shoes-list');
-        if (!el) return;
-        const names = shoeNames(runs);
-        const sel = document.getElementById('shoe-bulk-select');
-        if (sel) {
-            const cur = sel.value;
-            sel.innerHTML = '<option value="">Kies schoen…</option>' + names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
-            if (names.includes(cur)) sel.value = cur;
-        }
-        if (!names.length) { el.innerHTML = '<div class="empty-state">Voeg je eerste schoenen toe.</div>'; return; }
-        el.innerHTML = names.map(n => {
-            const mine = runs.filter(a => a.summary.shoe === n);
-            const km = mine.reduce((t, a) => t + (parseFloat(a.summary.distanceKm) || 0), 0);
-            const color = km >= SHOE_MAX ? '#ef4444' : km >= SHOE_WARN ? '#f97316' : '#22c55e';
-            const note = km >= SHOE_MAX ? ' – tijd voor nieuwe schoenen' : km >= SHOE_WARN ? ' – bijna versleten' : '';
-            return `<div class="dash-list-item"><div style="flex:1;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <strong style="color:var(--text-main);">${escapeHtml(n)}</strong>
-                    <span class="sub-text">${km.toFixed(0)} / ${SHOE_MAX} km${note} ${mine.length === 0 ? `<button type="button" class="btn-secondary btn-small shoe-del" data-name="${escapeHtml(n)}">✕</button>` : ''}</span>
-                </div>
-                <div style="height:8px; border-radius:6px; background:rgba(148,163,184,0.25); overflow:hidden; margin-top:6px;">
-                    <div style="height:100%; width:${Math.min(100, (km / SHOE_MAX) * 100).toFixed(1)}%; background:${color};"></div></div>
-            </div></div>`;
-        }).join('');
-        el.querySelectorAll('.shoe-del').forEach(b => b.addEventListener('click', () => {
-            lsSet('run_shoes', lsGet('run_shoes', []).filter(n => n !== b.dataset.name));
-            window.updateRunningView({ keepInputs: true });
-        }));
     }
 
     // ---------- Label-suggesties ----------
