@@ -86,6 +86,8 @@
                         class="text">Analyse</span></button>
                 <button class="nav-btn" data-target="running"><i data-lucide="footprints"></i><span
                         class="text">Hardlopen</span></button>
+                <button class="nav-btn" data-target="cycling"><i data-lucide="bike"></i><span
+                        class="text">Fietsen</span></button>
                 <button class="nav-btn" data-target="segment-builder"><i data-lucide="route"></i><span class="text">Mijn
                         Segmenten</span></button>
                 <button class="nav-btn" data-target="rankings"><i data-lucide="medal"></i><span
@@ -959,6 +961,165 @@
                 </div>
             </div>
 
+            <div id="view-cycling" class="view-section hidden">
+                <div class="pad-view limit-width-large">
+                    <header class="view-header margin-bottom">
+                        <h2>Fietsen &amp; Hartslag</h2>
+                    </header>
+
+                    <div class="run-kpis">
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Deze week</h3>
+                                <p id="cyc-week-km" class="stat-value">0</p><small class="run-unit">km</small>
+                            </div>
+                        </div>
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Laatste 30 dagen</h3>
+                                <p id="cyc-30d-km" class="stat-value">0</p><small class="run-unit">km</small>
+                            </div>
+                        </div>
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Ritten met hartslag</h3>
+                                <p id="cyc-count" class="stat-value">0</p>
+                            </div>
+                        </div>
+                        <div class="dash-card stat-total">
+                            <div class="dash-info">
+                                <h3>Gem. hartslag</h3>
+                                <p id="cyc-avg-hr" class="stat-value">–</p><small class="run-unit">bpm</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="run-tabs">
+                        <button class="cyc-tab-btn active" data-cyc-tab="overview"
+                            onclick="switchCycTab('overview')">Overzicht</button>
+                        <button class="cyc-tab-btn" data-cyc-tab="zone2" onclick="switchCycTab('zone2')">Zone 2</button>
+                        <button class="cyc-tab-btn" data-cyc-tab="training"
+                            onclick="switchCycTab('training')">Training</button>
+                        <button class="cyc-tab-btn" data-cyc-tab="rides" onclick="switchCycTab('rides')">Mijn
+                            ritten</button>
+                        <button class="cyc-tab-btn" data-cyc-tab="settings"
+                            onclick="switchCycTab('settings')">Instellingen</button>
+                    </div>
+
+                    <!-- ===== TAB: OVERZICHT ===== -->
+                    <div id="cyc-tab-overview" class="cyc-tab">
+                        <div class="run-card">
+                            <h3>Weekdoel</h3>
+                            <div class="run-form">
+                                <label class="run-field">Afstand per week (km)
+                                    <input type="number" id="cyc-goal-km-input" class="input-text" min="0"
+                                        step="5"></label>
+                                <label class="run-field">Zone 2 per week (min)
+                                    <input type="number" id="cyc-goal-z2-input" class="input-text" min="0"
+                                        step="5"></label>
+                                <button class="btn-primary" onclick="saveCycGoals()">Opslaan</button>
+                            </div>
+                            <div id="cyc-goal-bars"></div>
+                            <p class="run-hint">De zone 2-minuten tellen alleen van ritten die je als zone 2-rit hebt
+                                gelabeld.</p>
+                        </div>
+                        <div class="run-card">
+                            <h3>Weekvolume &amp; tijd in zone 2</h3>
+                            <p class="run-hint">Laatste 12 weken: staven = kilometers, lijn = minuten in zone 2.</p>
+                            <div class="run-chart"><canvas id="cycWeeklyChart"></canvas></div>
+                        </div>
+                    </div>
+
+                    <!-- ===== TAB: ZONE 2 ===== -->
+                    <div id="cyc-tab-zone2" class="cyc-tab hidden">
+                        <p id="cyc-z2prog-empty" class="run-hint hidden">Nog geen ritten gelabeld als zone 2-rit. Label
+                            ritten in het tabblad "Mijn ritten".</p>
+                        <div class="run-card">
+                            <h3>Aandeel zone 2 per rit</h3>
+                            <p class="run-hint">Groen = gelabeld als zone 2-rit, rood = gelabeld als geen zone 2, grijs
+                                = nog niet gelabeld.</p>
+                            <p id="cyc-z2pct-empty" class="run-hint hidden">Nog geen ritten met hartslagzones.</p>
+                            <div class="run-chart"><canvas id="cycZ2PctChart"></canvas></div>
+                        </div>
+                        <div class="run-card">
+                            <h3>Snelheid vs hartslag</h3>
+                            <p class="run-hint">Gaat je snelheid omhoog terwijl je hartslag gelijk blijft of daalt? Dan
+                                word je fitter. Alleen zone 2-ritten.</p>
+                            <div class="run-chart"><canvas id="cycEfficiencyChart"></canvas></div>
+                        </div>
+                        <div class="run-grid-2">
+                            <div class="run-card">
+                                <h3>Aerobe efficiëntie</h3>
+                                <p class="run-hint">Meter per minuut per hartslagslag. Stijgend = sneller bij dezelfde
+                                    hartslag.</p>
+                                <div class="run-chart run-chart-sm"><canvas id="cycEfChart"></canvas></div>
+                            </div>
+                            <div class="run-card">
+                                <h3>Hartslagdrift</h3>
+                                <p class="run-hint">Groen ≤ 5%, oranje ≤ 8%, rood daarboven (ritten vanaf 20 min). Bij
+                                    heuvelachtige ritten is dit minder betrouwbaar.</p>
+                                <div class="run-chart run-chart-sm"><canvas id="cycDriftChart"></canvas></div>
+                            </div>
+                        </div>
+                        <div class="run-card">
+                            <h3>Snelheid in zone 2</h3>
+                            <p class="run-hint">Je gemiddelde snelheid op de momenten dat je in zone 2 zat. Stijgend =
+                                sneller.</p>
+                            <div class="run-chart run-chart-sm"><canvas id="cycZ2SpeedChart"></canvas></div>
+                        </div>
+                    </div>
+
+                    <!-- ===== TAB: TRAINING ===== -->
+                    <div id="cyc-tab-training" class="cyc-tab hidden">
+                        <div class="run-card">
+                            <h3>Zoneverdeling per week</h3>
+                            <p id="cyc-zone-split" class="run-hint"></p>
+                            <div class="run-chart"><canvas id="cycZoneWeeksChart"></canvas></div>
+                        </div>
+                        <div class="run-card">
+                            <h3>Trainingsbelasting per week</h3>
+                            <p class="run-hint">Minuten in elke zone vermenigvuldigd met het zonenummer (zone 4 telt dus
+                                4x zo zwaar als zone 1).</p>
+                            <div class="run-chart"><canvas id="cycLoadChart"></canvas></div>
+                        </div>
+                    </div>
+
+                    <!-- ===== TAB: MIJN RITTEN ===== -->
+                    <div id="cyc-tab-rides" class="cyc-tab hidden">
+                        <div class="run-card">
+                            <h3>Zone 2-labels voorstellen</h3>
+                            <p id="cyc-suggest-info" class="run-hint"></p>
+                            <div class="run-form">
+                                <label class="run-field">Zone 2-rit vanaf (% in zone 2)
+                                    <input type="number" id="cyc-z2-suggest-threshold" class="input-text" value="70"
+                                        min="1" max="100"></label>
+                                <button id="cyc-suggest-btn" class="btn-secondary"
+                                    onclick="applyCycZ2Suggestions()">Ongelabelde ritten labelen</button>
+                            </div>
+                            <p class="run-hint">Dit labelt alleen ritten die nog geen label hebben. Daarna kun je ze per
+                                rit nog aanpassen.</p>
+                        </div>
+                        <div class="run-card">
+                            <h3>Mijn ritten met hartslag</h3>
+                            <div id="cyc-list" class="dashboard-list"></div>
+                        </div>
+                    </div>
+
+                    <!-- ===== TAB: INSTELLINGEN ===== -->
+                    <div id="cyc-tab-settings" class="cyc-tab hidden">
+                        <div class="run-card">
+                            <h3>Hartslagzones</h3>
+                            <p class="run-hint">Fietsen gebruikt dezelfde hartslagzones als hardlopen. Pas ze aan onder
+                                Hardlopen &rarr; Instellingen; ze worden dan automatisch op al je ritten toegepast. Let
+                                op: je max. hartslag ligt bij fietsen vaak een paar slagen lager dan bij lopen.</p>
+                            <div id="cyc-zone-ranges" class="hr-chips"></div>
+                            <div class="run-form"><button class="btn-secondary" onclick="openHrSettings()">Zones
+                                    aanpassen</button></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <div id="view-rankings" class="view-section hidden">
                 <div class="pad-view limit-width-large">
                     <header class="flex-header margin-bottom">
@@ -966,6 +1127,13 @@
                         <button id="fix-data-btn" class="btn-secondary" onclick="fixMaxSpeeds()"><i data-lucide="wrench"
                                 style="width:16px;height:16px;margin-right:6px;"></i> Fix Data</button>
                     </header>
+
+                    <div class="rank-sport-toggle">
+                        <button type="button" class="rank-sport-btn active" data-sport="ride"
+                            onclick="setRankSport('ride')"><i data-lucide="bike"></i> Fietsen</button>
+                        <button type="button" class="rank-sport-btn" data-sport="run" onclick="setRankSport('run')"><i
+                                data-lucide="footprints"></i> Hardlopen</button>
+                    </div>
 
                     <div class="sub-nav-container">
                         <button class="sub-nav-btn active" onclick="switchRankingTab('segments')">Records</button>
@@ -1161,6 +1329,7 @@
     <script src="ui.js"></script>
     <script src="app.js"></script>
     <script src="running.js"></script>
+    <script src="cycling.js"></script>
 
     <!-- Render Lucide Icons -->
     <script>

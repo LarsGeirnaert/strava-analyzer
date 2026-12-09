@@ -282,24 +282,32 @@
         const b = document.getElementById('sum-z2-btn');
         if (!b) return;
         const run = !!(act && act.summary && act.summary.type === 'run');
-        show(b, run);
-        if (!run) return;
+        const eligible = run || !!(act && act.summary && act.summary.hasHr && act.summary.type !== 'route');
+        show(b, eligible);
+        if (!eligible) return;
+        const w = run ? 'run' : 'rit';
         const v = act.summary.z2Run;
-        b.innerText = v === true ? '✓ Zone 2-run (klik: toch geen zone 2)'
-            : v === false ? 'Geen zone 2-run (klik: wel zone 2)'
-            : 'Markeer als zone 2-run';
+        b.innerText = v === true ? `✓ Zone 2-${w} (klik: toch geen zone 2)`
+            : v === false ? `Geen zone 2-${w} (klik: wel zone 2)`
+            : `Markeer als zone 2-${w}`;
     }
 
     window.toggleZone2ForOpenRide = function () {
         const act = window.currentOpenActivity;
-        if (!act) return;
-        window.setZone2Label(act.id, act.summary.z2Run === true ? false : true);
+        if (!act || !act.summary) return;
+        window.setZone2Label(act.id, act.summary.z2Run === true ? false : true, act);
     };
 
-    window.setZone2Label = async function (id, value) {
+    window.setZone2Label = async function (id, value, actHint) {
         const lists = [typeof allActivitiesCache !== 'undefined' ? allActivitiesCache : null, window.allActivitiesCache];
-        const act = (lists[0] || lists[1] || []).find(a => a.id === id);
-        if (!act) return;
+        // Zoek de rit in BEIDE caches (de cache kan tijdelijk leeg zijn na een dashboard-refresh)
+        let act = null;
+        for (const l of lists) { act = (l || []).find(a => a.id === id); if (act) break; }
+        if (!act) act = actHint || (window.currentOpenActivity && window.currentOpenActivity.id === id ? window.currentOpenActivity : null);
+        if (!act || !act.summary) {
+            if (window.showToast) window.showToast('Zone 2-label: rit niet gevonden, ververs de pagina.', 'error');
+            return;
+        }
         const prev = act.summary.z2Run === undefined ? null : act.summary.z2Run;
         const next = prev === value ? null : value;
 
@@ -312,8 +320,9 @@
             updateZ2Button(window.currentOpenActivity);
         };
         const refresh = () => {
-            const chartEl = document.getElementById('runWeeklyChart');
+            const chartEl = document.querySelector('.run-tab:not(.hidden)'); // welk run-subtabblad ook open staat
             if (chartEl && chartEl.offsetParent) window.updateRunningView({ keepInputs: true });
+            if (window.updateCyclingView) window.updateCyclingView({ keepInputs: true, ifVisible: true });
         };
         // Reservekopie in de browser, zodat het label een F5 altijd overleeft
         const storeLocal = v => {
@@ -328,11 +337,10 @@
         storeLocal(next);
         refresh();
         try {
-            const res = await window.supabaseAuth.updateActivitySummary(id, { ...act.summary, z2Run: next });
-            if (res && res.error) throw res.error;
+            await window.supabaseAuth.updateActivitySummary(id, { ...act.summary, z2Run: next });
         } catch (e) {
-            console.error(e);
-            if (window.showToast) window.showToast('Label bewaard in je browser, maar niet in de database.', 'error');
+            console.error('Zone 2-label opslaan mislukt:', e);
+            if (window.showToast) window.showToast('Label bewaard in je browser, maar niet in de database: ' + (e.message || e), 'error');
         }
     };
 
@@ -348,8 +356,9 @@
             const fix = cache.filter(a => a.summary && map[a.id] !== undefined && (a.summary.z2Run === undefined ? null : a.summary.z2Run) !== map[a.id]);
             if (!fix.length) return;
             fix.forEach(a => { a.summary.z2Run = map[a.id]; });
-            const chartEl = document.getElementById('runWeeklyChart');
+            const chartEl = document.querySelector('.run-tab:not(.hidden)'); // welk run-subtabblad ook open staat
             if (chartEl && chartEl.offsetParent) window.updateRunningView({ keepInputs: true });
+            if (window.updateCyclingView) window.updateCyclingView({ keepInputs: true, ifVisible: true });
             fix.forEach(a => Promise.resolve(window.supabaseAuth.updateActivitySummary(a.id, { ...a.summary })).catch(() => {}));
         }, 1000);
     })();
@@ -691,8 +700,7 @@
 
         try { renderRunExtras(runs, wk, !(opts && opts.keepInputs)); } catch (e) { console.error('Extra\'s renderen mislukt', e); }
 
-        // Ritten die nog met oude zones zijn berekend, vanzelf bijwerken
-        if (!(opts && opts.keepInputs)) window.syncActivityZones();
+        // (Zone-sync gebeurt alleen nog bij het opslaan/resetten van de hartslagzones en na inloggen als die gewijzigd zijn)
     };
 
     // ------------------------------------------------------------------
@@ -758,21 +766,30 @@
         if (el) { el.innerText = txt; el.classList.toggle('hidden', !txt); }
     }
 
+    // Marker van de laatste volledig geslaagde sync (zones + rekenmethode). Alleen als die afwijkt
+    // van je huidige instellingen hoeven de ritten opnieuw doorgerekend te worden.
+    const syncMarker = () => window.getZoneSig() + '|v' + window.METRICS_V;
+    const getSyncDone = () => { try { return localStorage.getItem('zone_sync_marker'); } catch (e) { return null; } };
+    const setSyncDone = m => { try { localStorage.setItem('zone_sync_marker', m); } catch (e) { /* negeren */ } };
+
     window.syncActivityZones = async function (force) {
         if (zoneSyncRunning) { zoneSyncAgain = true; return; }
         if (!window.supabaseAuth || !window.supabaseAuth.getCurrentUser || !window.supabaseAuth.getCurrentUser()) return;
+        // Zone-instellingen ongewijzigd sinds de vorige sync: niets te doen
+        if (!force && getSyncDone() === syncMarker()) return;
         zoneSyncRunning = true;
-        let changed = 0;
+        let changed = 0, failed = 0, aborted = false;
         try {
             do {
                 zoneSyncAgain = false;
+                failed = 0;
                 if (!allActivitiesCache) allActivitiesCache = await window.supabaseAuth.listActivities();
                 const sig = window.getZoneSig();
                 const todo = allActivitiesCache
                     .filter(a => a.summary && a.summary.hasHr && (force || a.summary.hrZonesSig !== sig || a.summary.metricsV !== window.METRICS_V))
                     .sort((a, b) => (isRun(b) ? 1 : 0) - (isRun(a) ? 1 : 0)); // eerst de runs
 
-                let done = 0;
+                let done = 0, consecutiveFails = 0;
                 for (const act of todo) {
                     if (zoneSyncAgain) break; // zones zijn intussen weer aangepast: opnieuw beginnen
                     setSyncStatus(`Zones toepassen op ritten… ${done}/${todo.length}`);
@@ -790,6 +807,8 @@
                                 metricsV: window.METRICS_V
                             };
                             if (fs.hrZones) patch.hrZones = fs.hrZones;
+                            // Max. snelheid van runs opnieuw (GPS-sprongen bij de start waren de oorzaak van te hoge waarden)
+                            if (act.summary.type === 'run' && typeof fs.maxSpeed === 'number') patch.maxSpeed = fs.maxSpeed;
                             await window.supabaseAuth.updateActivitySummary(act.id, { ...act.summary, ...patch });
                             Object.assign(act.summary, patch);
                             // Andere cache (ui.js) en eventueel geopende rit meenemen
@@ -802,22 +821,33 @@
                                 if (el && patch.hrZones) renderZoneBars(el, patch.hrZones);
                             }
                             changed++;
+                            consecutiveFails = 0;
                         }
-                    } catch (e) { console.error('Zones bijwerken mislukt voor', act.fileName, e); }
+                    } catch (e) {
+                        console.error('Zones bijwerken mislukt voor', act.fileName, e);
+                        failed++;
+                        // Database weigert updates? Dan niet alle ritten nutteloos blijven ophalen.
+                        if (++consecutiveFails >= 3) { aborted = true; break; }
+                    }
                     done++;
                 }
-            } while (zoneSyncAgain);
+            } while (zoneSyncAgain && !aborted);
         } catch (e) {
             console.error('Zone-sync mislukt', e);
+            aborted = true;
         } finally {
             zoneSyncRunning = false;
             setSyncStatus('');
         }
+        // Alleen als alles gelukt is onthouden we dat de zones toegepast zijn
+        if (!failed && !aborted) setSyncDone(syncMarker());
+        else if (window.showToast) window.showToast('Zones bijwerken is niet voor alle ritten gelukt (zie console).', 'error');
         if (changed) {
             if (window.showToast) window.showToast(`Zones toegepast op ${changed} rit(ten)`, 'success');
             // Grafieken (zone 2-tijd per week) verversen als het hardloop-tabblad openstaat
-            const chartEl = document.getElementById('runWeeklyChart');
+            const chartEl = document.querySelector('.run-tab:not(.hidden)'); // welk run-subtabblad ook open staat
             if (chartEl && chartEl.offsetParent) window.updateRunningView({ keepInputs: true });
+            if (window.updateCyclingView) window.updateCyclingView({ keepInputs: true, ifVisible: true });
         }
     };
 
@@ -836,7 +866,7 @@
     // 9. EXTRA'S: statistieken per run, weekdoel, racevoorspeller, belasting,
     //    zone 2-voortgang, label-suggesties, splits
     // ------------------------------------------------------------------
-    window.METRICS_V = 1; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
+    window.METRICS_V = 2; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
 
     // Hartslagdrift (efficiëntie 1e helft vs 2e helft, in %) en gemiddelde snelheid terwijl je in zone 2 zat.
     // Alleen stukken in beweging (gaten > 15 s tellen niet mee).

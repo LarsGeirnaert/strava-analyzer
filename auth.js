@@ -120,6 +120,10 @@ window.supabaseAuth = {
             console.error("Supabase Error:", error);
             throw error;
         }
+        // RLS blokkeert een update stil (0 rijen, geen fout): dat melden we nu wel
+        if (!data || data.length === 0) {
+            throw new Error('Database heeft niets bijgewerkt (controleer de UPDATE-policy op "activities")');
+        }
         return data;
     },
 

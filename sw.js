@@ -1,6 +1,6 @@
-const CACHE_NAME = 'strava3-cache-v4';
+const CACHE_NAME = 'strava3-cache-v5';
 const ASSETS_TO_CACHE = [
-  './', './index.html', './style.css', './app.js', './ui.js', './auth.js', './running.js'
+  './', './index.html', './style.css', './app.js', './ui.js', './auth.js', './running.js', './cycling.js'
 ];
 
 self.addEventListener('install', event => {

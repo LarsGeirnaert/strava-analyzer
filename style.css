@@ -290,10 +290,13 @@ body, html {
     background: var(--bg-nav);
     display: flex;
     flex-direction: column;
-    padding: 32px 20px;
+    padding: 24px 16px;
     z-index: 2000;
     border-right: 1px solid var(--border-color);
     box-shadow: var(--shadow-sm);
+    overflow-y: auto;   /* menu scrolt als het scherm te laag is */
+    overflow-x: hidden;
+    min-height: 0;
 }
 
 .nav-logo {
@@ -302,23 +305,26 @@ body, html {
     background: var(--primary-gradient);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    margin-bottom: 40px;
+    margin-bottom: 24px;
     padding-left: 12px;
+    flex-shrink: 0;
     letter-spacing: -0.5px;
     text-transform: uppercase;
 }
 
-.nav-items { flex: 1; display: flex; flex-direction: column; gap: 8px; }
-.nav-footer { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.nav-items { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; }
+.nav-footer { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 
 .nav-btn {
     background: transparent;
     border: none;
     text-align: left;
-    padding: 14px 20px;
+    padding: 11px 18px;
     border-radius: 100px; /* Pill shape */
     color: var(--text-nav);
-    font-size: 0.95rem;
+    font-size: 0.9rem;
+    flex-shrink: 0;
+    white-space: nowrap;
     font-weight: 600;
     cursor: pointer;
     transition: var(--transition-fast);
@@ -1007,9 +1013,9 @@ body, html {
 /* Mobile adjustments */
 @media (max-width: 768px) {
     .app-container { flex-direction: column-reverse; }
-    .main-nav { width: 100%; height: 80px; flex-direction: row; justify-content: space-around; padding: 12px 8px; border-right: none; border-top: 1px solid var(--border-color); overflow-x: auto; box-shadow: 0 -5px 20px rgba(0,0,0,0.05); }
+    .main-nav { width: 100%; height: 80px; flex-direction: row; justify-content: space-around; padding: 12px 8px; border-right: none; border-top: 1px solid var(--border-color); overflow-x: auto; overflow-y: hidden; box-shadow: 0 -5px 20px rgba(0,0,0,0.05); }
     .nav-logo, .nav-footer { display: none; }
-    .nav-items { flex-direction: row; gap: 8px; width: 100%; justify-content: space-between; }
+    .nav-items { flex-direction: row; gap: 8px; width: max-content; min-width: 100%; justify-content: flex-start; }
     .nav-btn { padding: 10px 16px; font-size: 0.85rem; text-align: center; white-space: nowrap; }
     .nav-btn:hover, .nav-btn.active { transform: translateY(-3px); }
     .pad-view { padding: 24px 20px; }
@@ -1248,3 +1254,35 @@ input[type=range]:focus {
     .run-chart { height: 240px; }
     .run-kpis .dash-info p { font-size: 1.6rem; }
 }
+
+/* ===== Fietsen & hartslag (zelfde look als de hardloop-subtabs) ===== */
+.cyc-tab-btn {
+    background: transparent; border: none; cursor: pointer; white-space: nowrap;
+    padding: 9px 22px; border-radius: 100px; font-size: 0.92rem; font-weight: 700;
+    color: var(--text-nav); transition: var(--transition-fast, all 0.2s);
+}
+.cyc-tab-btn:hover { color: var(--text-main); }
+.cyc-tab-btn.active { background: var(--primary-gradient); color: #fff; box-shadow: 0 4px 14px var(--primary-glow); }
+.cyc-tab { display: flex; flex-direction: column; gap: 20px; }
+.cyc-tab.hidden { display: none !important; }
+
+/* Korte schermen: menu nog compacter */
+@media (min-width: 769px) and (max-height: 820px) {
+    .nav-logo { margin-bottom: 14px; font-size: 1.4rem; }
+    .nav-btn { padding: 8px 16px; font-size: 0.86rem; }
+    .main-nav { padding: 16px 14px; }
+}
+
+/* ===== Ranglijsten: fietsen / hardlopen ===== */
+.rank-sport-toggle {
+    display: flex; gap: 6px; margin-bottom: 18px; padding: 5px; width: fit-content; max-width: 100%;
+    background: var(--hover-bg); border: 1px solid var(--border-color); border-radius: 100px;
+}
+.rank-sport-btn {
+    display: inline-flex; align-items: center; gap: 8px; background: transparent; border: none; cursor: pointer;
+    padding: 9px 22px; border-radius: 100px; font-size: 0.92rem; font-weight: 700; color: var(--text-nav);
+    transition: var(--transition-fast, all 0.2s);
+}
+.rank-sport-btn i, .rank-sport-btn svg { width: 16px; height: 16px; }
+.rank-sport-btn:hover { color: var(--text-main); }
+.rank-sport-btn.active { background: var(--primary-gradient); color: #fff; box-shadow: 0 4px 14px var(--primary-glow); }

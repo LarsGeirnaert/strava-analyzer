@@ -75,19 +75,37 @@ function setupNavigation() {
     );
 }
 
+// --- Ranglijsten: keuze tussen fietsen en hardlopen ---
+let rankSport = (() => { try { return localStorage.getItem('rank_sport') === 'run' ? 'run' : 'ride'; } catch (e) { return 'ride'; } })();
+let currentRankTab = 'segments';
+// Hoort deze activiteit bij de gekozen sport? (routes tellen nooit mee)
+const rankMatch = a => !!(a && a.summary && a.summary.type !== 'route' && (a.summary.type === 'run') === (rankSport === 'run'));
+
 function setupSegmentSelector() {
     const select = document.getElementById('segmentSelector');
     if (select) {
         select.innerHTML = '';
-        for (let k = 5; k <= 100; k += 5) {
+        // Fiets: elke 5 km tot 100 km. Hardlopen: dezelfde afstanden als bij het berekenen van de segmenten.
+        const list = rankSport === 'run' ? [1, 2, 3, 5, 10, 15, 21.1, 30, 42.2] : Array.from({ length: 20 }, (_, n) => (n + 1) * 5);
+        list.forEach(k => {
             const opt = document.createElement('option');
             opt.value = k;
             opt.text = `${k} km`;
             select.appendChild(opt);
-        }
-        select.value = "5"; 
+        });
+        select.value = "5";
     }
+    document.querySelectorAll('.rank-sport-btn').forEach(b => b.classList.toggle('active', b.dataset.sport === rankSport));
+    const maxElev = document.getElementById('segmentMaxElev');
+    if (maxElev) maxElev.placeholder = rankSport === 'run' ? 'Max hoogtemeters' : 'Max Klim (m)';
 }
+
+window.setRankSport = function(sport) {
+    rankSport = sport === 'run' ? 'run' : 'ride';
+    try { localStorage.setItem('rank_sport', rankSport); } catch (e) { /* negeren */ }
+    setupSegmentSelector();
+    window.switchRankingTab(currentRankTab);
+};
 
 window.showToast = function(message, type = 'success') {
     let container = document.getElementById('toast-container');
@@ -165,6 +183,7 @@ window.switchTab = function(tabName) {
     if(tabName === 'recap') updateRecapView();
     if(tabName === 'rankings') loadRankings();
     if(tabName === 'running' && window.updateRunningView) window.updateRunningView();
+    if(tabName === 'cycling' && window.updateCyclingView) window.updateCyclingView();
 };
 
 function initRouteMap() {
@@ -1174,6 +1193,7 @@ function updateMuniUI() {
 window.openRideFromHeatmap = function(act) { heatmapMap.closePopup(); switchTab('analysis'); window.openRide(act); };
 
 window.switchRankingTab = async function(tab) {
+    currentRankTab = tab;
     document.querySelectorAll('.sub-nav-btn').forEach(b => b.classList.toggle('active', b.onclick.toString().includes(tab)));
     document.querySelectorAll('.rank-tab-content').forEach(c => c.classList.toggle('hidden', !c.id.includes(tab)));
 
@@ -1191,7 +1211,7 @@ window.switchRankingTab = async function(tab) {
 
 function renderTrendGraph(activities, key, tableId, chartId, filterId, label) {
     const fv = document.getElementById(filterId)?.value || 'all';
-    let r = [...activities.filter(a => isRide(a))].sort((a, b) => {
+    let r = [...activities.filter(a => rankMatch(a))].sort((a, b) => {
         const valA = parseFloat(a.summary[key]) || 0;
         const valB = parseFloat(b.summary[key]) || 0;
         return valB - valA;
@@ -1228,7 +1248,8 @@ function renderTrendGraph(activities, key, tableId, chartId, filterId, label) {
         container.className = 'table-container';
         const table = document.createElement('table');
         table.className = 'data-table';
-        table.innerHTML = `<thead><tr><th>#</th><th>Naam</th><th>Datum</th><th>${label}</th></tr></thead>`;
+        const runPace = rankSport === 'run' && key === 'maxSpeed'; // bij hardlopen tonen we tempo i.p.v. snelheid
+        table.innerHTML = `<thead><tr><th>#</th><th>Naam</th><th>Datum</th><th>${runPace ? 'Max tempo (min/km)' : label}</th></tr></thead>`;
         
         const tbody = document.createElement('tbody');
         r.forEach((act, i) => {
@@ -1241,7 +1262,7 @@ function renderTrendGraph(activities, key, tableId, chartId, filterId, label) {
                 <td style="color:${color}; font-weight:${weight};">${i+1}</td>
                 <td>${escapeHtml(act.fileName)}</td>
                 <td>${new Date(act.summary.rideDate).toLocaleDateString()}</td>
-                <td><strong style="color:${color};" class="stat-value">${val.toFixed(1)}</strong></td>
+                <td><strong style="color:${color};" class="stat-value">${runPace ? (val > 0 ? window.fmtPaceMin(60 / val) : '–') : val.toFixed(1)}</strong></td>
             `;
             trObj.addEventListener('click', () => {
                 switchTab('analysis');
@@ -1484,24 +1505,28 @@ window.handleHeatmapSlider = function(val) {
 
 function calculateSufferScores() {
     if (!allActivitiesCache) return;
-    let maxRaw = 0;
+    // Fietsen en hardlopen worden apart op een schaal van 1-100 gezet (je beste rit/run = 100)
+    const maxRaw = { run: 0, ride: 0 };
+    const sportOf = act => act.summary.type === 'run' ? 'run' : 'ride';
 
     allActivitiesCache.forEach(act => {
-        if (!isRide(act)) return;
+        if (!act.summary || act.summary.type === 'route') return;
         const dist = parseFloat(act.summary.distanceKm) || 0;
         const elev = parseFloat(act.summary.elevationGain) || 0;
         const spd = parseFloat(act.summary.avgSpeed) || 0;
         const rawScore = (dist * 1.0) + (elev * 0.1) + (Math.pow(spd, 2) * 0.05);
         act.rawSuffer = rawScore;
-        if (rawScore > maxRaw) maxRaw = rawScore;
+        if (rawScore > maxRaw[sportOf(act)]) maxRaw[sportOf(act)] = rawScore;
     });
 
     allActivitiesCache.forEach(act => {
-        if (!isRide(act)) { act.summary.sufferScore = 0; return; }
-        if (maxRaw === 0) { act.summary.sufferScore = 0; } 
+        if (!act.summary) return;
+        if (act.summary.type === 'route') { act.summary.sufferScore = 0; return; }
+        const max = maxRaw[sportOf(act)];
+        if (max === 0) { act.summary.sufferScore = 0; }
         else {
-            let scaled = (act.rawSuffer / maxRaw) * 100;
-            act.summary.sufferScore = Math.max(1, scaled).toFixed(1); 
+            let scaled = (act.rawSuffer / max) * 100;
+            act.summary.sufferScore = Math.max(1, scaled).toFixed(1);
         }
     });
 }
@@ -1730,7 +1755,7 @@ window.loadRankings = async function(distArg) {
     let rankingData = [];
 
     allActivitiesCache.forEach(act => {
-        if (!isRide(act)) return;
+        if (!rankMatch(act)) return;
         const rideElev = parseFloat(act.summary.elevationGain) || 0;
         if (rideElev > maxElev) return;
 
@@ -1757,7 +1782,7 @@ window.loadRankings = async function(distArg) {
         listEl.innerHTML = `
             <div class="empty-state" style="padding:40px;">
                 <h3 style="margin-bottom:10px;">Geen data gevonden</h3>
-                <p>Er zijn geen ritten die voldoen aan je ingestelde filters.</p>
+                <p>${rankSport === 'run' ? 'Er zijn geen runs die voldoen aan je ingestelde filters.' : 'Er zijn geen ritten die voldoen aan je ingestelde filters.'}</p>
             </div>`;
         return;
     }
@@ -1785,7 +1810,7 @@ window.loadRankings = async function(distArg) {
                 </div>
             </div>
             <div style="text-align:right;">
-                <strong style="font-size:1.2rem; color:var(--primary);" class="stat-value">${item.speed.toFixed(1)} <small>km/u</small></strong>
+                <strong style="font-size:1.2rem; color:var(--primary);" class="stat-value">${rankSport === 'run' ? `${window.fmtPaceMin(60 / item.speed)} <small>/km</small>` : `${item.speed.toFixed(1)} <small>km/u</small>`}</strong>
             </div>
         `;
         div.addEventListener('click', () => {
@@ -1826,22 +1851,26 @@ function updateTrendChart(data) {
         data: {
             labels: chronological.map(d => d.date.toLocaleDateString()),
             datasets: [{
-                label: 'Snelheid (km/u)',
-                data: chronological.map(d => d.speed),
+                label: rankSport === 'run' ? 'Tempo (min/km)' : 'Snelheid (km/u)',
+                data: chronological.map(d => rankSport === 'run' ? +(60 / d.speed).toFixed(3) : d.speed),
                 borderColor: '#10B981',
                 backgroundColor: gradient,
-                tension: 0.4,
-                fill: true
+                tension: rankSport === 'run' ? 0.2 : 0.4,
+                // Bij tempo staat de as omgekeerd: dan moet het vlak naar beneden (einde van de as) lopen
+                fill: rankSport === 'run' ? 'end' : true
             }]
         },
         options: { 
             responsive: true, 
             maintainAspectRatio: false,
             plugins: {
-                legend: { display: false } 
+                legend: { display: false },
+                tooltip: { callbacks: { label: c => rankSport === 'run' ? `${window.fmtPaceMin(c.parsed.y)} /km` : `${c.parsed.y.toFixed(1)} km/u` } }
             },
             scales: {
-                y: { title: { display: true, text: 'km/u' } }
+                y: rankSport === 'run'
+                    ? { reverse: true, title: { display: true, text: 'min/km' }, ticks: { callback: v => window.fmtPaceMin(v) } }
+                    : { title: { display: true, text: 'km/u' } }
             }
         }
     });

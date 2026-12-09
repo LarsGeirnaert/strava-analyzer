@@ -277,6 +277,27 @@ function smoothArray(data, windowSize) {
     });
 }
 
+// Max. snelheid voor hardlopen: gemiddelde over een venster van 15 s i.p.v. punt-tot-punt, en de eerste
+// minuut (GPS zoekt nog satellieten, waardoor het horloge "springt") telt niet mee.
+// Onrealistische waarden (> 32 km/u over 15 s) worden genegeerd. Geeft 0 terug als er niets te meten valt.
+function computeRunMaxSpeed(distances, times) {
+    const WIN_MS = 15000, SKIP_MS = 60000, CAP_KMH = 32;
+    if (!distances || !times || times.length < 2) return 0;
+    const t0 = times[0].getTime();
+    let best = 0, j = 0;
+    for (let i = 1; i < times.length; i++) {
+        const ti = times[i].getTime();
+        if (ti - t0 < SKIP_MS) continue;
+        // j = laatste punt dat minstens WIN_MS vóór punt i ligt
+        while (j + 1 < i && ti - times[j + 1].getTime() >= WIN_MS) j++;
+        const dtMs = ti - times[j].getTime();
+        if (dtMs < WIN_MS) continue;
+        const v = (distances[i] - distances[j]) / (dtMs / 3600000);
+        if (v > best && v < CAP_KMH) best = v;
+    }
+    return best;
+}
+
 function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = null) {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlString, "text/xml");
@@ -390,6 +411,12 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
     const sport = forceType || (window.detectSport
         ? window.detectSport(typeTag, `${gpxName} ${fileName}`, avgSpeed, rideMaxSpeed)
         : 'ride');
+
+    // Bij hardlopen is de punt-tot-punt snelheid te gevoelig voor GPS-sprongen (vooral bij de start)
+    if (sport === 'run') {
+        const runMax = computeRunMaxSpeed(distances, times);
+        rideMaxSpeed = runMax > 0 ? runMax : Math.min(rideMaxSpeed, avgSpeed * 1.5);
+    }
 
     // --- Hartslag: gaten opvullen, pieken uitfilteren (polsmeting kan "cadence lock" hebben) ---
     let hrSmooth = [];
@@ -601,7 +628,8 @@ async function saveToCloud() {
         btn.classList.add('btn-success');
         if(window.updateDashboard) window.updateDashboard();
     } catch (e) { 
-        console.error(e); 
+        console.error('Opslaan mislukt:', e); 
+        alert('Opslaan mislukt: ' + (e.message || e.details || JSON.stringify(e)));
         btn.innerText = "Rit Opslaan"; 
         btn.disabled = false; 
     }
@@ -752,10 +780,10 @@ window.fixMaxSpeeds = async function() {
 
         let count = 0;
         for (const act of activities) {
-            if (!isRide(act)) continue;
+            if (!act.summary || act.summary.type === 'route') continue;
             const blob = await window.supabaseAuth.getActivityFile(act.id);
             const text = await blob.text();
-            const freshData = parseGPXData(text, act.fileName, true);
+            const freshData = parseGPXData(text, act.fileName, true, act.summary.type === 'run' ? 'run' : null);
 
             if (freshData && freshData.summary) {
                 const newSummary = freshData.summary;
