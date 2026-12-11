@@ -2159,7 +2159,6 @@ function sqPolygonsFromTrack(pts) {
                 result.push(p);
             });
         } catch (e) {
-            console.warn("Lus overgeslagen (ongeldige geometrie):", e.message);
         }
     }
     return result;
@@ -2203,7 +2202,6 @@ window.calculateAndDrawSquadrats = async function() {
             const polys = sqPolygonsFromTrack(pts);
             if (polys.length) { rides.push({ act, polys }); pieces.push(...polys); }
         } catch (e) {
-            console.warn("Kon gebied niet berekenen voor rit:", act.fileName, e);
         }
     }
 
@@ -2221,7 +2219,6 @@ window.calculateAndDrawSquadrats = async function() {
     let territory = null;
     for (const p of pieces) {
         try { territory = territory ? turf.union(territory, p) : p; }
-        catch (e) { console.warn("Samenvoegen mislukt voor een gebied", e); }
     }
 
     if (territory) {

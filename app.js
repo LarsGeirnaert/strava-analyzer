@@ -43,12 +43,11 @@ window.openRide = async function(activity) {
         document.getElementById('sum-date').innerText = "Gegevens berekenen...";
         
         const loaderHtml = `<span class="skeleton skeleton-val" style="width: 60px; height: 24px; display: inline-block;"></span>`;
-        document.getElementById('sum-dist').innerHTML = loaderHtml;
-        document.getElementById('sum-time').innerHTML = loaderHtml;
-        document.getElementById('sum-avg').innerHTML = loaderHtml;
-        document.getElementById('sum-max').innerHTML = loaderHtml;
-        document.getElementById('sum-elev').innerHTML = loaderHtml;
-        document.getElementById('sum-power').innerHTML = loaderHtml;
+        const statElements = ['sum-dist', 'sum-time', 'sum-avg', 'sum-max', 'sum-elev', 'sum-power'];
+        statElements.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = loaderHtml;
+        });
         document.getElementById('sum-badges').innerHTML = '';
         document.getElementById('sum-segments').innerHTML = '<p class="sub-text">Segmenten berekenen...</p>';
 
@@ -69,7 +68,6 @@ window.openRide = async function(activity) {
             activity.summary = currentRideData.summary;
             
             if (Math.abs(dbTime - realTime) > 60) {
-                window.supabaseAuth.updateActivitySummary(activity.id, currentRideData.summary).catch(e => console.warn("Auto-fix mislukt:", e));
                 
                 if (allActivitiesCache) {
                     const cacheIdx = allActivitiesCache.findIndex(a => a.id === activity.id);
@@ -93,21 +91,23 @@ window.openRide = async function(activity) {
 async function handleFileUpload(e) {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    
+
     // Ga direct naar de analyse tab
     if(window.switchTab) window.switchTab('analysis');
-    
+
     const file = files[0];
-    
+
     try {
         const text = await file.text();
-        
+
         // Verwerk de GPX direct, ZONDER worker (isExistingRide = false)
-        processGPXAndRender(text, file.name, false);
-        
+        const data = processGPXAndRender(text, file.name, false);
+
+        if (!data) throw new Error("Kon GPX data niet verwerken");
+
         // Gooi de input leeg, zodat je hetzelfde bestand hierna nog eens kan selecteren
         e.target.value = '';
-        
+
         if (window.showToast) window.showToast("Rit succesvol geüpload!", "success");
     } catch (error) {
         console.error("Fout bij het verwerken van de GPX:", error);
@@ -126,35 +126,39 @@ async function handleFolderUpload(e) {
     let processed = 0; let uploaded = 0; let skipped = 0;
 
     if(window.switchTab) window.switchTab('analysis');
-    console.log(`Start verwerken van ${files.length} bestanden...`);
 
-    for (const file of files) {
-        if (!file.name.toLowerCase().endsWith('.gpx')) continue;
-        try {
-            if(progressEl) progressEl.innerText = `Checken: ${file.name} (${processed}/${files.length})`;
-            const text = await file.text();
-            const timeMatch = text.match(/<time>(.*?)<\/time>/);
+    const batchSize = 5;
+    for (let i = 0; i < files.length; i += batchSize) {
+        const batch = Array.from(files).slice(i, i + batchSize);
+        await Promise.all(batch.map(async (file) => {
+            if (!file.name.toLowerCase().endsWith('.gpx')) return;
 
-            if (timeMatch && timeMatch[1]) {
-                const rideDate = new Date(timeMatch[1]).getTime();
-                if (rideDate > CUTOFF_DATE) {
-                    const data = parseGPXData(text, file.name);
-                    if (data) {
-                        await window.supabaseAuth.saveActivity({
-                            fileBlob: new Blob([text], {type: 'application/xml'}),
-                            fileName: data.fileName,
-                            summary: data.summary
-                        });
-                        console.log(`Geüpload: ${file.name}`);
-                        uploaded++;
+            try {
+                if(progressEl) progressEl.innerText = `Checken: ${file.name} (${processed}/${files.length})`;
+                const text = await file.text();
+                const timeMatch = text.match(/<time>(.*?)<\/time>/);
+
+                if (timeMatch && timeMatch[1]) {
+                    const rideDate = new Date(timeMatch[1]).getTime();
+                    if (rideDate > CUTOFF_DATE) {
+                        const data = parseGPXData(text, file.name);
+                        if (data) {
+                            await window.supabaseAuth.saveActivity({
+                                fileBlob: new Blob([text], {type: 'application/xml'}),
+                                fileName: data.fileName,
+                                summary: data.summary
+                            });
+                            uploaded++;
+                        }
+                    } else {
+                        skipped++;
                     }
-                } else {
-                    console.log(`Overgeslagen (Te oud): ${file.name}`);
-                    skipped++;
                 }
+            } catch (err) {
+                console.error(`Fout bij ${file.name}:`, err);
             }
-        } catch (err) { console.error(`Fout bij ${file.name}:`, err); }
-        processed++;
+            processed++;
+        }));
     }
 
     if(progressEl) progressEl.innerText = `Klaar! ${uploaded} geüpload, ${skipped} overgeslagen.`;
@@ -312,6 +316,45 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
     if (trkpts.length === 0) trkpts = xmlDoc.getElementsByTagName('Trackpoint');
     if (trkpts.length === 0) trkpts = xmlDoc.getElementsByTagName('rtept');
     if (trkpts.length === 0) return null;
+
+    const trackPoints = processTrackPoints(trkpts);
+    if (!trackPoints) return null;
+
+    const { latlngs, elevations, distances, times, rawSpeeds, rawPowers, rawHr, totalDist, elevationGain, startTime, endTime, movingTimeMs } = trackPoints;
+
+    const { cleanSpeeds, smoothSpeeds, smoothPowers, rideMaxSpeed } = processSpeedAndPower(rawSpeeds, rawPowers, elevations);
+
+    const { avgSpeed, hrData, sport } = processActivityData(
+        latlngs, times, cleanSpeeds, smoothSpeeds, rawHr, totalDist, movingTimeMs,
+        displayName, forceType, startTime, endTime
+    );
+
+    return {
+        xmlString: xmlString,
+        fileName: displayName,
+        summary: {
+            distanceKm: totalDist.toFixed(2),
+            elevationGain: Math.round(elevationGain),
+            avgSpeed: avgSpeed.toFixed(1),
+            maxSpeed: rideMaxSpeed,
+            durationSec: movingTimeMs / 1000,
+            elapsedSec: (endTime - startTime) / 1000,
+            rideDate: startTime ? startTime.toISOString() : new Date().toISOString(),
+            segments: calculateFastestSegments(distances, times, sport === 'run'),
+            type: sport,
+            hasHr: hrData.hasHr,
+            avgHr: hrData.avgHr,
+            maxHr: hrData.maxHr,
+            hrZones: hrData.hrZones,
+            hrZonesSig: hrData.hrZonesSig,
+            hrDrift: hrData.hrDrift,
+            z2Speed: hrData.z2Speed,
+            metricsV: hrData.metricsV,
+            hrMaxUsed: hrData.hrMaxUsed
+        },
+        uiData: { latlngs, elevations, distances, speeds: smoothSpeeds, powers: smoothPowers, durationMs: movingTimeMs, times, hr: hrData.hrSmooth }
+    };
+}
 
     const latlngs = [], elevations = [], distances = [], times = [];
     let rawSpeeds = [], rawPowers = [];
@@ -520,6 +563,151 @@ function getDistanceFromLatLonInKm(lat1, lon1, lat2, lon2) {
     const R = 6371; const p = Math.PI/180;
     const a = 0.5 - Math.cos((lat2-lat1)*p)/2 + Math.cos(lat1*p)*Math.cos(lat2*p) * (1-Math.cos((lon2-lon1)*p))/2;
     return 12742 * Math.asin(Math.sqrt(a));
+}
+
+function processTrackPoints(trkpts) {
+    const latlngs = [], elevations = [], distances = [], times = [];
+    let rawSpeeds = [], rawPowers = [];
+    let rawHr = [];
+    let totalDist = 0, elevationGain = 0;
+    let startTime = null, endTime = null;
+    let movingTimeMs = 0;
+
+    const riderWeight = window.userWeights ? window.userWeights.rider : 75;
+    const bikeWeight = window.userWeights ? window.userWeights.bike : 9;
+    const totalWeight = riderWeight + bikeWeight;
+
+    for (let i = 0; i < trkpts.length; i++) {
+        let lat = parseFloat(trkpts[i].getAttribute('lat'));
+        let lon = parseFloat(trkpts[i].getAttribute('lon'));
+        let ele = parseFloat(trkpts[i].getElementsByTagName('ele')[0]?.textContent || 0);
+        let timeStr = trkpts[i].getElementsByTagName('time')[0]?.textContent;
+
+        if (!isNaN(lat) && !isNaN(lon)) {
+            const t = new Date(timeStr || new Date().getTime() + i*1000);
+            latlngs.push([lat, lon]); elevations.push(ele); times.push(t);
+
+            const hrNode = trkpts[i].getElementsByTagNameNS('*', 'hr')[0];
+            const hrVal = hrNode ? parseInt(hrNode.textContent, 10) : NaN;
+            rawHr.push(hrVal >= 30 && hrVal <= 230 ? hrVal : null);
+
+            let currentSpeed = 0;
+            let currentPower = 0;
+
+            if(i === 0) {
+                startTime = t;
+                rawSpeeds.push(0); rawPowers.push(0);
+            } else {
+                const prevLat = latlngs[i-1][0]; const prevLon = latlngs[i-1][1];
+                const distDiff = getDistanceFromLatLonInKm(prevLat, prevLon, lat, lon);
+                totalDist += distDiff;
+
+                const prevEle = elevations[i-1];
+                const eleDiff = ele - prevEle;
+                if (eleDiff > 0) elevationGain += eleDiff;
+
+                const timeDiffMs = t - times[i-1];
+                const timeDiffHours = timeDiffMs / 3600000;
+
+                if (timeDiffHours > 0.0000001 && distDiff > 0) {
+                    currentSpeed = distDiff / timeDiffHours;
+                }
+
+                if(currentSpeed > 100 || isNaN(currentSpeed)) {
+                    currentSpeed = rawSpeeds[i-1] || 0;
+                }
+
+                if (currentSpeed > 2.0) {
+                    movingTimeMs += timeDiffMs;
+                }
+
+                const v = currentSpeed / 3.6;
+                const grade = (distDiff * 1000) > 0 ? eleDiff / (distDiff * 1000) : 0;
+                if (v > 1) {
+                    const pRolling = 9.8 * totalWeight * v * 0.005;
+                    const pGravity = 9.8 * totalWeight * v * grade;
+                    const pDrag = 0.5 * 1.225 * 0.4 * v * v * v;
+                    currentPower = Math.max(0, pRolling + pGravity + pDrag);
+                }
+                rawSpeeds.push(currentSpeed);
+                rawPowers.push(currentPower);
+            }
+            endTime = t;
+            distances.push(totalDist);
+        }
+    }
+
+    return { latlngs, elevations, distances, times, rawSpeeds, rawPowers, rawHr, totalDist, elevationGain, startTime, endTime, movingTimeMs };
+}
+
+function processSpeedAndPower(rawSpeeds, rawPowers, elevations) {
+    const cleanSpeeds = applyMedianFilter(rawSpeeds, 5);
+    const smoothSpeeds = smoothArray(cleanSpeeds, 4);
+    const smoothPowers = smoothArray(rawPowers, 6);
+
+    let rideMaxSpeed = 0;
+    if (smoothSpeeds.length > 0) {
+        const validSpeeds = smoothSpeeds.filter(s => !isNaN(s) && s < 85);
+        if (validSpeeds.length > 0) {
+            rideMaxSpeed = Math.max(...validSpeeds);
+        }
+    }
+
+    return { cleanSpeeds, smoothSpeeds, smoothPowers, rideMaxSpeed };
+}
+
+function processActivityData(latlngs, times, cleanSpeeds, smoothSpeeds, rawHr, totalDist, movingTimeMs, displayName, forceType, startTime, endTime) {
+    const movingHours = movingTimeMs / 3600000;
+    const avgSpeed = movingHours > 0 ? totalDist / movingHours : 0;
+
+    const typeTag = (latlngs.length > 0 && latlngs[0].length > 0) ?
+        (latlngs[0].type || '') : '';
+    const gpxName = displayName;
+    const sport = forceType || (window.detectSport
+        ? window.detectSport(typeTag, `${gpxName} ${displayName}`, avgSpeed, Math.min(avgSpeed * 1.5, 50))
+        : 'ride');
+
+    if (sport === 'run') {
+        const runMax = computeRunMaxSpeed(latlngs.map((_, i) => latlngs.slice(0, i+1).reduce((acc, [lat, lon]) => acc + getDistanceFromLatLonInKm(lat, lon, lat, lon), 0)), times);
+        rideMaxSpeed = runMax > 0 ? runMax : Math.min(rideMaxSpeed, avgSpeed * 1.5);
+    }
+
+    const hrData = processHeartrateData(rawHr, times, smoothSpeeds);
+    hrData.hrZonesSig = window.getZoneSig ? window.getZoneSig() : null;
+    hrData.metricsV = window.METRICS_V || 2;
+
+    return { avgSpeed, hrData, sport };
+}
+
+function processHeartrateData(rawHr, times, smoothSpeeds) {
+    const validHr = rawHr.filter(v => v !== null);
+    const hrMaxSetting = window.getHrSettings ? window.getHrSettings().max : 190;
+    let hrSmooth = [];
+    let avgHr = 0, maxHr = 0, hrZones = null;
+
+    if (validHr.length > Math.max(10, rawHr.length * 0.3)) {
+        let last = validHr[0];
+        const filled = rawHr.map(v => { if (v !== null) last = v; return last; });
+        hrSmooth = smoothArray(applyMedianFilter(filled, 5), 2).map(v => Math.round(v));
+        avgHr = Math.round(hrSmooth.reduce((s, v) => s + v, 0) / hrSmooth.length);
+        maxHr = Math.max(...hrSmooth);
+        hrZones = window.computeZoneSeconds ? window.computeZoneSeconds(hrSmooth, times, hrMaxSetting) : null;
+    }
+
+    const runMetrics = (hrSmooth.length && window.computeRunMetrics) ?
+        window.computeRunMetrics(hrSmooth, times, smoothSpeeds.map((_, i) => i)) : null;
+
+    return {
+        hasHr: hrSmooth.length > 0,
+        avgHr,
+        maxHr,
+        hrZones,
+        hrSmooth,
+        hrDrift: runMetrics ? runMetrics.hrDrift : null,
+        z2Speed: runMetrics ? runMetrics.z2Speed : null,
+        metricsV: window.METRICS_V || 2,
+        hrMaxUsed: hrSmooth.length ? hrMaxSetting : null
+    };
 }
 
 function animatePathOnMap(latlngs, mapInstance, polylineRef) {
@@ -776,7 +964,6 @@ window.fixMaxSpeeds = async function() {
 
     try {
         const activities = await window.supabaseAuth.listActivities();
-        console.log(`Start harde reset voor ${activities.length} ritten...`);
 
         let count = 0;
         for (const act of activities) {
@@ -1075,7 +1262,6 @@ window.startCinematicReplay = async function() {
             const blob = await window.supabaseAuth.getActivityFile(ghostRideMeta.id);
             const text = await blob.text();
             ghostData = window.parseGPXData(text, ghostRideMeta.fileName, true);
-        } catch (e) { console.warn("Kon ghost data niet inladen", e); }
     }
 
     // UI klaarmaken

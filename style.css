@@ -1229,8 +1229,8 @@ input[type=range]:focus {
     background: var(--hover-bg); border: 1px solid var(--border-color); white-space: nowrap;
 }
 .run-item-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.z2-btn.is-yes { background: #22c55e; color: #04210f; border-color: #22c55e; }
-.z2-btn.is-no { background: #64748b; color: #fff; border-color: #64748b; }
+.z2-btn.is-yes { background: var(--success); color: #04210f; border-color: var(--success); }
+.z2-btn.is-no { background: var(--text-muted); color: #fff; border-color: var(--text-muted); }
 
 /* Weekdoel-balken */
 .run-goal { margin-bottom: 16px; }
