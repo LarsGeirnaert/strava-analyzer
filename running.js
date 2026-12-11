@@ -495,8 +495,25 @@
         if (!(opts && opts.keepInputs)) fillHrInputs();
         renderZoneRanges();
 
+        // Controleer voor elke run of de zone data up-to-date is
+        const sig = window.getZoneSig();
         const runs = allActivitiesCache.filter(isRun)
             .sort((a, b) => new Date(b.summary.rideDate) - new Date(a.summary.rideDate));
+
+        for (const run of runs) {
+            if (run.summary && (!run.summary.hrZones || run.summary.hrZonesSig !== sig || run.summary.metricsV !== window.METRICS_V)) {
+                try {
+                    const blob = await window.supabaseAuth.getActivityFile(run.id);
+                    const text = await blob.text();
+                    const fresh = parseGPXData(text, run.fileName, true, run.summary.type || null);
+                    if (fresh && fresh.summary) {
+                        Object.assign(run.summary, fresh.summary);
+                    }
+                } catch (e) {
+                    console.error('Zone data bijwerken mislukt voor', run.fileName, e);
+                }
+            }
+        }
 
         // --- Totalen ---
         const now = new Date();
@@ -688,6 +705,7 @@
                     <div class="run-item-actions">
                         <button type="button" class="btn-secondary btn-small z2-btn ${v === true ? 'is-yes' : ''}" data-v="1">Zone 2</button>
                         <button type="button" class="btn-secondary btn-small z2-btn ${v === false ? 'is-no' : ''}" data-v="0">Geen zone 2</button>
+                        <button type="button" class="btn-secondary btn-small" onclick="window.forceResyncRun('${a.id}')">Synchroniseren</button>
                     </div>`;
                 div.addEventListener('click', () => { window.switchTab('analysis'); window.openRide(a); });
                 div.querySelectorAll('.z2-btn').forEach(b => b.addEventListener('click', e => {
@@ -786,7 +804,7 @@
                 if (!allActivitiesCache) allActivitiesCache = await window.supabaseAuth.listActivities();
                 const sig = window.getZoneSig();
                 const todo = allActivitiesCache
-                    .filter(a => a.summary && a.summary.hasHr && (force || a.summary.hrZonesSig !== sig || a.summary.metricsV !== window.METRICS_V))
+                    .filter(a => a.summary && (force || a.summary.hrZonesSig !== sig || a.summary.metricsV !== window.METRICS_V))
                     .sort((a, b) => (isRun(b) ? 1 : 0) - (isRun(a) ? 1 : 0)); // eerst de runs
 
                 let done = 0, consecutiveFails = 0;
@@ -866,7 +884,7 @@
     // 9. EXTRA'S: statistieken per run, weekdoel, racevoorspeller, belasting,
     //    zone 2-voortgang, label-suggesties, splits
     // ------------------------------------------------------------------
-    window.METRICS_V = 2; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
+    window.METRICS_V = 3; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
 
     // Hartslagdrift (efficiëntie 1e helft vs 2e helft, in %) en gemiddelde snelheid terwijl je in zone 2 zat.
     // Alleen stukken in beweging (gaten > 15 s tellen niet mee).
@@ -952,6 +970,49 @@
             }
         }
         return fail;
+    }
+
+    // Forceer een herberekening voor één run (handig als zone 2-procentie verkeerd staat)
+    window.forceResyncRun = async function (id) {
+        if (!window.supabaseAuth || !window.supabaseAuth.getCurrentUser()) return;
+        // Zoek de rit in de cache
+        let act = null;
+        const lists = [typeof allActivitiesCache !== 'undefined' ? allActivitiesCache : null, window.allActivitiesCache];
+        for (const l of lists) { act = (l || []).find(a => a.id === id); if (act) break; }
+        if (!act || !act.summary) {
+            if (window.showToast) window.showToast('Rit niet gevonden in cache, verfriss de pagina.', 'error');
+            return;
+        }
+        const btn = event.target;
+        if (btn) btn.innerText = "Bezig...";
+        btn.disabled = true;
+        try {
+            const blob = await window.supabaseAuth.getActivityFile(act.id);
+            const text = await blob.text();
+            const fresh = parseGPXData(text, act.fileName, true, act.summary.type || null);
+            if (fresh && fresh.summary) {
+                // Update in beide caches
+                Object.assign(act.summary, fresh.summary);
+                lists.forEach(l => (l || []).forEach(a => { if (a.id === id && a.summary) a.summary.z2Run = fresh.summary.z2Run; }));
+                const open = window.currentOpenActivity;
+                if (open && open.id === id && open.summary) Object.assign(open.summary, fresh.summary);
+                updateZ2Button(window.currentOpenActivity);
+                // Update database alleen als duurtijd is gewijzigd (zoals bij openRide)
+                const dbTime = act.summary.durationSec || 0;
+                const realTime = fresh.summary.durationSec || 0;
+                if (Math.abs(dbTime - realTime) > 60) {
+                    await window.supabaseAuth.updateActivitySummary(act.id, fresh.summary);
+                }
+                if (window.showToast) window.showToast('Zone 2-data herberekend voor deze rit.', 'success');
+            }
+        } catch (e) {
+            console.error('Resync mislukt:', e);
+            if (window.showToast) window.showToast('Resync mislukt.', 'error');
+        } finally {
+            if (btn) btn.innerText = "Synchroniseren";
+            btn.disabled = false;
+        }
+        if (window.updateRunningView) window.updateRunningView({ keepInputs: true });
     }
 
     function renderRunExtras(runs, wk, fill) {

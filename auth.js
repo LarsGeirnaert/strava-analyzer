@@ -90,13 +90,14 @@ window.supabaseAuth = {
         if (!currentUser) throw new Error("Niet ingelogd");
         const arrayBuffer = await fileBlob.arrayBuffer();
         const fileArray = Array.from(new Uint8Array(arrayBuffer));
+        console.log(`Debug: Opslaan activiteit "${fileName}" - grootte data: ${(fileArray.length / 1024).toFixed(2)} KB`);
 
         const { data, error } = await supabaseClient
             .from('activities')
             .insert({
                 user_id: currentUser.id,
                 file_name: fileName,
-                file_data: fileArray, 
+                // file_data: fileArray, // Tijdelijk uitgeschakeld voor debug
                 summary: summary,
                 ride_date: summary.rideDate || new Date().toISOString()
             })
