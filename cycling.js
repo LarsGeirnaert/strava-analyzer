@@ -32,7 +32,7 @@
         const z = a && a.summary && a.summary.hrZones;
         if (!Array.isArray(z)) return null;
         const total = z.reduce((x, y) => x + y, 0);
-        return total > 0 ? (100 * z[1]) / total : null;
+        return total > 0 ? (100 * ((z[0] || 0) + (z[1] || 0))) / total : null;
     }
     function loadOf(a) {
         const z = a && a.summary && a.summary.hrZones;
@@ -97,7 +97,7 @@
             const w = weekOf(a); if (!w) return;
             a.summary.hrZones.forEach((s, i) => { w.zs[i] += s / 60; });
             w.load += loadOf(a) || 0;
-            if (a.summary.z2Run === true) w.z2 += a.summary.hrZones[1] / 60;
+            if (a.summary.z2Run === true) w.z2 += (a.summary.hrZones[0] + a.summary.hrZones[1]) / 60;
         });
 
         [
@@ -151,7 +151,7 @@
         const week = rides.filter(a => new Date(a.summary.rideDate) >= wk);
         const km = week.reduce((t, a) => t + (parseFloat(a.summary.distanceKm) || 0), 0);
         const z2 = week.filter(a => a.summary.z2Run === true && Array.isArray(a.summary.hrZones))
-            .reduce((t, a) => t + (a.summary.hrZones[1] || 0) / 60, 0);
+            .reduce((t, a) => t + ((a.summary.hrZones[0] || 0) + (a.summary.hrZones[1] || 0)) / 60, 0);
         const row = (label, val, goal, unit, color) => {
             const pct = goal > 0 ? Math.min(100, (val / goal) * 100) : 0;
             const v = val.toFixed(unit === 'km' ? 1 : 0);
@@ -159,7 +159,7 @@
             return `<div class="run-goal"><div class="run-goal-head"><strong>${label}</strong><span class="sub-text">${txt}</span></div>
                 <div class="run-bar"><div class="run-bar-fill" style="width:${pct.toFixed(1)}%; background:${color};"></div></div></div>`;
         };
-        box.innerHTML = row('Afstand deze week', km, g.km, 'km', '#00F0FF') + row('Zone 2 deze week', z2, g.z2, 'min', '#22c55e');
+        box.innerHTML = row('Afstand deze week', km, g.km, 'km', '#00F0FF') + row('Zone 1–2 deze week', z2, g.z2, 'min', '#22c55e');
     }
 
     // ---------- Overzicht: weekvolume + zone 2 ----------
@@ -169,14 +169,14 @@
                 labels: weeks.map(w => fmtDay(w.start)),
                 datasets: [
                     { type: 'bar', label: 'Kilometers', data: weeks.map(w => +w.km.toFixed(1)), backgroundColor: 'rgba(0,240,255,0.45)', borderRadius: 6, yAxisID: 'y', order: 2 },
-                    { type: 'line', label: 'Zone 2 (min)', data: weeks.map(w => Math.round(w.z2)), borderColor: '#22c55e', backgroundColor: '#22c55e', tension: 0.3, yAxisID: 'y1', order: 1 }
+                    { type: 'line', label: 'Zone 1–2 (min)', data: weeks.map(w => Math.round(w.z2)), borderColor: '#22c55e', backgroundColor: '#22c55e', tension: 0.3, yAxisID: 'y1', order: 1 }
                 ]
             },
             options: {
                 responsive: true, maintainAspectRatio: false,
                 scales: {
                     y: { beginAtZero: true, title: { display: true, text: 'km' } },
-                    y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'min Z2' } }
+                    y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'min Z1–2' } }
                 }
             }
         });
@@ -190,16 +190,16 @@
         const colorOf = a => a.summary.z2Run === true ? '#22c55e' : a.summary.z2Run === false ? 'rgba(239,68,68,0.65)' : 'rgba(148,163,184,0.55)';
         mk('z2pct', 'cycZ2PctChart', {
             type: 'bar',
-            data: { labels: pct.map(a => fmtDay(a.summary.rideDate)), datasets: [{ label: '% in zone 2', data: pct.map(a => Math.round(z2Share(a))), backgroundColor: pct.map(colorOf), borderRadius: 6 }] },
+            data: { labels: pct.map(a => fmtDay(a.summary.rideDate)), datasets: [{ label: '% in zone 1–2', data: pct.map(a => Math.round(z2Share(a))), backgroundColor: pct.map(colorOf), borderRadius: 6 }] },
             options: {
                 responsive: true, maintainAspectRatio: false,
-                scales: { y: { min: 0, max: 100, title: { display: true, text: '% van de rit in zone 2' }, ticks: { callback: v => v + '%' } } },
+                scales: { y: { min: 0, max: 100, title: { display: true, text: '% van de rit in zone 1–2' }, ticks: { callback: v => v + '%' } } },
                 plugins: {
                     legend: { display: false },
                     tooltip: {
                         callbacks: {
                             title: items => pct[items[0].dataIndex].fileName,
-                            label: c => `${c.parsed.y}% in zone 2 (${fmtDuration(pct[c.dataIndex].summary.hrZones[1])})`,
+                            label: c => `${c.parsed.y}% in zone 1–2 (${fmtDuration(pct[c.dataIndex].summary.hrZones[0] + pct[c.dataIndex].summary.hrZones[1])})`,
                             afterLabel: c => { const v = pct[c.dataIndex].summary.z2Run; return v === true ? 'Gelabeld: zone 2-rit' : v === false ? 'Gelabeld: geen zone 2' : 'Nog niet gelabeld'; }
                         }
                     }
@@ -260,7 +260,7 @@
         const spT = linTrend(sp);
         mk('z2speed', 'cycZ2SpeedChart', {
             type: 'line',
-            data: { labels: labels(zs), datasets: [{ label: 'Snelheid in zone 2', data: sp, borderColor: '#00F0FF', backgroundColor: '#00F0FF', tension: 0.25 }, ...(spT ? [trendLine(spT)] : [])] },
+            data: { labels: labels(zs), datasets: [{ label: 'Snelheid in zone 1–2', data: sp, borderColor: '#00F0FF', backgroundColor: '#00F0FF', tension: 0.25 }, ...(spT ? [trendLine(spT)] : [])] },
             options: {
                 responsive: true, maintainAspectRatio: false,
                 scales: { y: { title: { display: true, text: 'km/u' } } },
@@ -335,7 +335,7 @@
         const list = unlabeled(getRides().filter(hasZones));
         if (!list.length) return;
         const yes = list.filter(a => z2Share(a) >= thr), no = list.filter(a => z2Share(a) < thr);
-        if (!confirm(`${yes.length} rit(ten) worden "zone 2-rit" (≥ ${thr}% in zone 2) en ${no.length} rit(ten) "geen zone 2". Doorgaan?`)) return;
+        if (!confirm(`${yes.length} rit(ten) worden "zone 2-rit" (≥ ${thr}% in zone 1–2) en ${no.length} rit(ten) "geen zone 2". Doorgaan?`)) return;
         const btn = el('cyc-suggest-btn'); if (btn) btn.disabled = true;
         const fail = (await saveFields(yes, { z2Run: true })) + (await saveFields(no, { z2Run: false }));
         toast(fail ? `${list.length - fail} gelabeld, ${fail} mislukt` : `${list.length} rit(ten) gelabeld`, fail ? 'error' : 'success');
@@ -355,7 +355,7 @@
                 fmtDuration(s.durationSec),
                 parseFloat(s.avgSpeed) > 0 ? `${parseFloat(s.avgSpeed).toFixed(1)} km/u` : null,
                 s.avgHr ? `♥ ${s.avgHr} (max ${s.maxHr})` : null,
-                share !== null ? `${Math.round(share)}% in Z2` : null,
+                share !== null ? `${Math.round(share)}% in Z1–2` : null,
                 load !== null ? `Belasting ${load}` : null
             ].filter(Boolean).map(x => `<span class="run-chip">${x}</span>`).join('');
             const div = document.createElement('div');

@@ -2218,7 +2218,7 @@ window.calculateAndDrawSquadrats = async function() {
     // Totale oppervlakte: overlappende gebieden tellen maar één keer
     let territory = null;
     for (const p of pieces) {
-        try { territory = territory ? turf.union(territory, p) : p; }
+        try { territory = territory ? turf.union(territory, p) : p; } catch (e) { /* ongeldige geometrie overslaan */ }
     }
 
     if (territory) {

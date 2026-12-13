@@ -63,8 +63,17 @@ window.supabaseAuth = {
     },
     // --- EINDE SOCIALE FUNCTIES ---
     
-    async listActivities() {
-        if (!currentUser) return [];
+    // Gelijktijdige aanroepen (dashboard, hardlopen, fietsen...) delen één netwerkverzoek
+    _listPromise: null,
+    listActivities() {
+        if (!currentUser) return Promise.resolve([]);
+        if (!this._listPromise) {
+            this._listPromise = this._listActivitiesRaw().finally(() => { this._listPromise = null; });
+        }
+        return this._listPromise;
+    },
+
+    async _listActivitiesRaw() {
         const { data, error } = await supabaseClient
             .from('activities')
             .select('id, user_id, file_name, summary, ride_date') 
@@ -88,21 +97,38 @@ window.supabaseAuth = {
 
     async saveActivity({ fileBlob, fileName, summary }) {
         if (!currentUser) throw new Error("Niet ingelogd");
-        const arrayBuffer = await fileBlob.arrayBuffer();
-        const fileArray = Array.from(new Uint8Array(arrayBuffer));
+
+        // We sturen de tekst van de GPX, dat is veel compacter dan een array van getallen
+        const fileText = await fileBlob.text();
 
         const { data, error } = await supabaseClient
             .from('activities')
             .insert({
                 user_id: currentUser.id,
                 file_name: fileName,
-                file_data: fileArray,
+                file_data: fileText, // Sla op als tekst, dit voorkomt de enorme array-overhead
                 summary: summary,
                 ride_date: summary.rideDate || new Date().toISOString()
             })
             .select();
 
-        if (error) throw error;
+        if (error) {
+            // Als tekst opslaan faalt (bijv. door kolomtype), probeer dan zonder file_data
+            // zodat de rit in ieder geval in de lijst komt te staan.
+            console.error("Opslaan met data mislukt, probeer alleen summary...", error);
+            const { data: data2, error: error2 } = await supabaseClient
+                .from('activities')
+                .insert({
+                    user_id: currentUser.id,
+                    file_name: fileName,
+                    summary: summary,
+                    ride_date: summary.rideDate || new Date().toISOString()
+                })
+                .select();
+
+            if (error2) throw error2;
+            return data2;
+        }
         return data;
     },
 

@@ -79,12 +79,12 @@
     window.getZone2Runs = () => (window.allActivitiesCache && window.allActivitiesCache.length ? window.allActivitiesCache : (typeof allActivitiesCache !== 'undefined' && allActivitiesCache) || [])
         .filter(a => window.isRun(a) && window.isZone2Run(a));
 
-    // Aandeel van de rit (in %) dat in zone 2 viel, of null als er geen hartslagzones zijn
+    // Aandeel van de rit (in %) dat in zone 1 of 2 viel (= maximaal zone 2), of null als er geen hartslagzones zijn
     function z2Share(a) {
         const z = a && a.summary && a.summary.hrZones;
         if (!Array.isArray(z)) return null;
         const total = z.reduce((x, y) => x + y, 0);
-        return total > 0 ? (100 * z[1]) / total : null;
+        return total > 0 ? (100 * ((z[0] || 0) + (z[1] || 0))) / total : null;
     }
 
     // Garmin Connect zet <type>running</type> in de GPX; anders vallen we terug op naam / tempo
@@ -488,32 +488,30 @@
         return x;
     }
 
+    // Meerdere aanroepen vlak na elkaar (tabwissel, sync, themawissel) worden samengevoegd
+    let runViewBusy = false, runViewPending = null;
     window.updateRunningView = async function (opts) {
+        if (runViewBusy) { runViewPending = Object.assign({}, runViewPending || {}, opts || {}); return; }
+        runViewBusy = true;
+        try { await renderRunningView(opts); }
+        catch (e) { console.error('Hardloop-weergave mislukt', e); }
+        finally {
+            runViewBusy = false;
+            if (runViewPending) { const p = runViewPending; runViewPending = null; window.updateRunningView(p); }
+        }
+    };
+
+    async function renderRunningView(opts) {
         if (!window.supabaseAuth || !window.supabaseAuth.getCurrentUser()) return;
         if (!allActivitiesCache) allActivitiesCache = await window.supabaseAuth.listActivities();
 
         if (!(opts && opts.keepInputs)) fillHrInputs();
         renderZoneRanges();
 
-        // Controleer voor elke run of de zone data up-to-date is
-        const sig = window.getZoneSig();
+        // Runs sorteren (GPX-bestanden worden hier NIET meer opgehaald: syncActivityZones doet dat
+        // op de achtergrond en slaat het resultaat op, zodat het maar één keer hoeft)
         const runs = allActivitiesCache.filter(isRun)
             .sort((a, b) => new Date(b.summary.rideDate) - new Date(a.summary.rideDate));
-
-        for (const run of runs) {
-            if (run.summary && (!run.summary.hrZones || run.summary.hrZonesSig !== sig || run.summary.metricsV !== window.METRICS_V)) {
-                try {
-                    const blob = await window.supabaseAuth.getActivityFile(run.id);
-                    const text = await blob.text();
-                    const fresh = parseGPXData(text, run.fileName, true, run.summary.type || null);
-                    if (fresh && fresh.summary) {
-                        Object.assign(run.summary, fresh.summary);
-                    }
-                } catch (e) {
-                    console.error('Zone data bijwerken mislukt voor', run.fileName, e);
-                }
-            }
-        }
 
         // --- Totalen ---
         const now = new Date();
@@ -579,7 +577,7 @@
             const w = weeks.find(x => d >= x.start && d < new Date(x.start.getTime() + 7 * 86400000));
             if (!w) return;
             w.km += parseFloat(a.summary.distanceKm) || 0;
-            if (a.summary.hrZones && window.isZone2Run(a)) w.z2 += a.summary.hrZones[1] / 60;
+            if (a.summary.hrZones && window.isZone2Run(a)) w.z2 += (a.summary.hrZones[0] + a.summary.hrZones[1]) / 60;
         });
         if (runCharts.weekly) runCharts.weekly.destroy();
         const weeklyCtx = document.getElementById('runWeeklyChart');
@@ -589,14 +587,14 @@
                     labels: weeks.map(w => w.start.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })),
                     datasets: [
                         { type: 'bar', label: 'Afstand (km)', data: weeks.map(w => +w.km.toFixed(1)), backgroundColor: 'rgba(0,240,255,0.6)', borderRadius: 6, yAxisID: 'y', order: 2 },
-                        { type: 'line', label: 'Zone 2 (min)', data: weeks.map(w => Math.round(w.z2)), borderColor: '#22c55e', backgroundColor: '#22c55e', tension: 0.3, yAxisID: 'y1', order: 1 }
+                        { type: 'line', label: 'Zone 1–2 (min)', data: weeks.map(w => Math.round(w.z2)), borderColor: '#22c55e', backgroundColor: '#22c55e', tension: 0.3, yAxisID: 'y1', order: 1 }
                     ]
                 },
                 options: {
-                    responsive: true, maintainAspectRatio: false,
+                    responsive: true, maintainAspectRatio: false, animation: false,
                     scales: {
                         y: { beginAtZero: true, title: { display: true, text: 'km' } },
-                        y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'min Z2' } }
+                        y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'min Z1–2' } }
                     }
                 }
             });
@@ -619,7 +617,7 @@
                     ]
                 },
                 options: {
-                    responsive: true, maintainAspectRatio: false,
+                    responsive: true, maintainAspectRatio: false, animation: false,
                     scales: {
                         y: { reverse: true, title: { display: true, text: 'min/km' }, ticks: { callback: v => window.fmtPaceMin(v) } },
                         y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'bpm' } }
@@ -644,15 +642,15 @@
                 data: {
                     labels: pctRuns.map(a => new Date(a.summary.rideDate).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })),
                     datasets: [{
-                        label: '% in zone 2',
+                        label: '% in zone 1–2',
                         data: pctRuns.map(a => Math.round(z2Share(a))),
                         backgroundColor: pctRuns.map(colorOf),
                         borderRadius: 6
                     }]
                 },
                 options: {
-                    responsive: true, maintainAspectRatio: false,
-                    scales: { y: { min: 0, max: 100, title: { display: true, text: '% van de rit in zone 2' }, ticks: { callback: v => v + '%' } } },
+                    responsive: true, maintainAspectRatio: false, animation: false,
+                    scales: { y: { min: 0, max: 100, title: { display: true, text: '% van de rit in zone 1–2' }, ticks: { callback: v => v + '%' } } },
                     plugins: {
                         legend: { display: false },
                         tooltip: {
@@ -660,7 +658,7 @@
                                 title: items => { const a = pctRuns[items[0].dataIndex]; return `${a.fileName} • ${new Date(a.summary.rideDate).toLocaleDateString('nl-NL')}`; },
                                 label: c => {
                                     const a = pctRuns[c.dataIndex];
-                                    return `${c.parsed.y}% in zone 2 (${fmtDuration(a.summary.hrZones[1])})`;
+                                    return `${c.parsed.y}% in zone 1–2 (${fmtDuration(a.summary.hrZones[0] + a.summary.hrZones[1])})`;
                                 },
                                 afterLabel: c => {
                                     const v = pctRuns[c.dataIndex].summary.z2Run;
@@ -676,6 +674,7 @@
         // --- Lijst met runs ---
         const listEl = document.getElementById('run-list');
         listEl.innerHTML = '';
+        const listFrag = document.createDocumentFragment();
         if (!runs.length) {
             listEl.innerHTML = '<div class="empty-state">Nog geen runs.</div>';
         } else {
@@ -688,7 +687,7 @@
                     new Date(s.rideDate).toLocaleDateString('nl-NL'),
                     fmtDuration(s.durationSec),
                     s.avgHr ? `♥ ${s.avgHr} (max ${s.maxHr})` : null,
-                    share !== null ? `${Math.round(share)}% in Z2` : null,
+                    share !== null ? `${Math.round(share)}% in Z1–2` : null,
                     load !== null ? `Belasting ${load}` : null
                 ].filter(Boolean).map(x => `<span class="run-chip">${x}</span>`).join('');
                 const div = document.createElement('div');
@@ -712,14 +711,15 @@
                     e.stopPropagation();
                     window.setZone2Label(a.id, b.dataset.v === '1');
                 }));
-                listEl.appendChild(div);
+                listFrag.appendChild(div);
             });
+            listEl.appendChild(listFrag);
         }
 
         try { renderRunExtras(runs, wk, !(opts && opts.keepInputs)); } catch (e) { console.error('Extra\'s renderen mislukt', e); }
 
-        // (Zone-sync gebeurt alleen nog bij het opslaan/resetten van de hartslagzones en na inloggen als die gewijzigd zijn)
-    };
+        // (Zone-sync gebeurt op de achtergrond na inloggen en bij het wijzigen van de hartslagzones)
+    }
 
     // ------------------------------------------------------------------
     // 7. BESTAANDE RITTEN DIE EIGENLIJK RUNS ZIJN OMZETTEN
@@ -884,7 +884,7 @@
     // 9. EXTRA'S: statistieken per run, weekdoel, racevoorspeller, belasting,
     //    zone 2-voortgang, label-suggesties, splits
     // ------------------------------------------------------------------
-    window.METRICS_V = 3; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
+    window.METRICS_V = 5; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
 
     // Hartslagdrift (efficiëntie 1e helft vs 2e helft, in %) en gemiddelde snelheid terwijl je in zone 2 zat.
     // Alleen stukken in beweging (gaten > 15 s tellen niet mee).
@@ -913,7 +913,7 @@
             if (e1 && e2) out.hrDrift = Math.round(((e1 - e2) / e1) * 1000) / 10;
         }
         let t2 = 0, d2 = 0;
-        seg.forEach(x => { if (x.hr >= b[1].lo && x.hr < b[2].lo) { t2 += x.dt; d2 += x.dd; } });
+        seg.forEach(x => { if (x.hr < b[2].lo) { t2 += x.dt; d2 += x.dd; } }); // zone 1 + 2
         if (t2 >= 120 && d2 > 0) out.z2Speed = Math.round((d2 / (t2 / 3600)) * 10) / 10;
         return out;
     };
@@ -1059,7 +1059,7 @@
         const sumKm = list => list.reduce((t, a) => t + (parseFloat(a.summary.distanceKm) || 0), 0);
         const weekRuns = runs.filter(a => new Date(a.summary.rideDate) >= wk);
         const km = sumKm(weekRuns);
-        const z2 = weekRuns.filter(window.isZone2Run).reduce((t, a) => t + ((a.summary.hrZones || [0, 0])[1] || 0) / 60, 0);
+        const z2 = weekRuns.filter(window.isZone2Run).reduce((t, a) => t + (((a.summary.hrZones || [0, 0])[0] || 0) + ((a.summary.hrZones || [0, 0])[1] || 0)) / 60, 0);
         const row = (label, val, goal, unit, color) => {
             const pct = goal > 0 ? Math.min(100, (val / goal) * 100) : 0;
             const valTxt = val.toFixed(unit === 'km' ? 1 : 0);
@@ -1068,7 +1068,7 @@
                 <div class="run-goal-head"><strong>${label}</strong><span class="sub-text">${txt}</span></div>
                 <div class="run-bar"><div class="run-bar-fill" style="width:${pct.toFixed(1)}%; background:${color};"></div></div></div>`;
         };
-        el.innerHTML = row('Afstand deze week', km, g.km, 'km', '#00F0FF') + row('Zone 2 deze week', z2, g.z2, 'min', '#22c55e');
+        el.innerHTML = row('Afstand deze week', km, g.km, 'km', '#00F0FF') + row('Zone 1–2 deze week', z2, g.z2, 'min', '#22c55e');
 
         // Volume stijgt snel? Laatste 7 dagen vs. gemiddelde van de 4 weken daarvoor
         const d7 = Date.now() - WEEK_MS;
@@ -1191,7 +1191,7 @@
             data: {
                 labels: labels(pRuns),
                 datasets: [
-                    { label: 'Tempo in zone 2', data: pace, borderColor: '#00F0FF', backgroundColor: '#00F0FF', tension: 0.25 },
+                    { label: 'Tempo in zone 1–2', data: pace, borderColor: '#00F0FF', backgroundColor: '#00F0FF', tension: 0.25 },
                     ...(pTrend ? [{ label: 'Trend', data: pTrend, borderColor: 'rgba(148,163,184,0.8)', borderDash: [6, 6], pointRadius: 0 }] : [])
                 ]
             },
@@ -1222,7 +1222,7 @@
         const yes = list.filter(a => z2Share(a) >= thr);
         const no = list.filter(a => z2Share(a) < thr);
         if (!list.length) return;
-        if (!confirm(`${yes.length} run(s) worden "zone 2-run" (≥ ${thr}% in zone 2) en ${no.length} run(s) "geen zone 2". Doorgaan?`)) return;
+        if (!confirm(`${yes.length} run(s) worden "zone 2-run" (≥ ${thr}% in zone 1–2) en ${no.length} run(s) "geen zone 2". Doorgaan?`)) return;
         const btn = document.getElementById('run-suggest-btn');
         if (btn) btn.disabled = true;
         const f1 = await saveRunFields(yes, { z2Run: true });
@@ -1264,7 +1264,7 @@
         const parts = [];
         if (typeof s.hrDrift === 'number') parts.push(`Hartslagdrift ${s.hrDrift.toFixed(1)}%`);
         const sh = z2Share(act);
-        if (sh !== null) parts.push(`${Math.round(sh)}% in zone 2`);
+        if (sh !== null) parts.push(`${Math.round(sh)}% in zone 1–2`);
         const ld = loadOf(act);
         if (ld !== null) parts.push(`Belasting ${ld}`);
         if (s.avgHr && parseFloat(s.avgSpeed) > 0) parts.push(`Efficiëntie ${(((parseFloat(s.avgSpeed) * 1000) / 60) / s.avgHr).toFixed(2)}`);

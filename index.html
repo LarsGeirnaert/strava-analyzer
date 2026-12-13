@@ -795,19 +795,20 @@
                             <div class="run-form">
                                 <label class="run-field">Afstand per week (km)
                                     <input type="number" id="goal-km-input" class="input-text" min="0" step="1"></label>
-                                <label class="run-field">Zone 2 per week (min)
+                                <label class="run-field">Zone 1–2 per week (min)
                                     <input type="number" id="goal-z2-input" class="input-text" min="0" step="5"></label>
                                 <button class="btn-primary" onclick="saveRunGoals()">Opslaan</button>
                             </div>
                             <div id="run-goal-bars"></div>
                             <div id="run-load-warning" class="run-warning hidden"></div>
-                            <p class="run-hint">De zone 2-minuten tellen alleen van runs die je als zone 2-run hebt
+                            <p class="run-hint">De minuten in zone 1–2 tellen alleen van runs die je als zone 2-run hebt
                                 gelabeld.</p>
                         </div>
 
                         <div class="run-card">
-                            <h3>Weekvolume &amp; tijd in zone 2</h3>
-                            <p class="run-hint">Laatste 12 weken: staven = kilometers, lijn = minuten in zone 2.</p>
+                            <h3>Weekvolume &amp; tijd in zone 1–2</h3>
+                            <p class="run-hint">Laatste 12 weken: staven = kilometers, lijn = minuten in zone 1–2
+                                (maximaal zone 2).</p>
                             <div class="run-chart"><canvas id="runWeeklyChart"></canvas></div>
                         </div>
 
@@ -829,7 +830,7 @@
                             Label runs in het tabblad "Mijn runs".</p>
 
                         <div class="run-card">
-                            <h3>Aandeel zone 2 per run</h3>
+                            <h3>Aandeel zone 1–2 per run</h3>
                             <p class="run-hint">Groen = gelabeld als zone 2-run, rood = gelabeld als geen zone 2, grijs
                                 = nog niet gelabeld.</p>
                             <p id="run-z2pct-empty" class="run-hint hidden">Nog geen runs met hartslagzones.</p>
@@ -859,8 +860,9 @@
                         </div>
 
                         <div class="run-card">
-                            <h3>Tempo in zone 2</h3>
-                            <p class="run-hint">Je gemiddelde tempo op de momenten dat je in zone 2 zat. Dalend =
+                            <h3>Tempo in zone 1–2</h3>
+                            <p class="run-hint">Je gemiddelde tempo op de momenten dat je in zone 1 of 2 zat (onder zone
+                                3). Dalend =
                                 sneller.</p>
                             <div class="run-chart run-chart-sm"><canvas id="runZ2PaceChart"></canvas></div>
                         </div>
@@ -887,7 +889,7 @@
                             <h3>Zone 2-labels voorstellen</h3>
                             <p id="run-suggest-info" class="run-hint"></p>
                             <div class="run-form">
-                                <label class="run-field">Zone 2-run vanaf (% in zone 2)
+                                <label class="run-field">Zone 2-run vanaf (% in zone 1–2)
                                     <input type="number" id="z2-suggest-threshold" class="input-text" value="70" min="1"
                                         max="100"></label>
                                 <button id="run-suggest-btn" class="btn-secondary"
@@ -1014,18 +1016,20 @@
                                 <label class="run-field">Afstand per week (km)
                                     <input type="number" id="cyc-goal-km-input" class="input-text" min="0"
                                         step="5"></label>
-                                <label class="run-field">Zone 2 per week (min)
+                                <label class="run-field">Zone 1–2 per week (min)
                                     <input type="number" id="cyc-goal-z2-input" class="input-text" min="0"
                                         step="5"></label>
                                 <button class="btn-primary" onclick="saveCycGoals()">Opslaan</button>
                             </div>
                             <div id="cyc-goal-bars"></div>
-                            <p class="run-hint">De zone 2-minuten tellen alleen van ritten die je als zone 2-rit hebt
+                            <p class="run-hint">De minuten in zone 1–2 tellen alleen van ritten die je als zone 2-rit
+                                hebt
                                 gelabeld.</p>
                         </div>
                         <div class="run-card">
-                            <h3>Weekvolume &amp; tijd in zone 2</h3>
-                            <p class="run-hint">Laatste 12 weken: staven = kilometers, lijn = minuten in zone 2.</p>
+                            <h3>Weekvolume &amp; tijd in zone 1–2</h3>
+                            <p class="run-hint">Laatste 12 weken: staven = kilometers, lijn = minuten in zone 1–2
+                                (maximaal zone 2).</p>
                             <div class="run-chart"><canvas id="cycWeeklyChart"></canvas></div>
                         </div>
                     </div>
@@ -1035,7 +1039,7 @@
                         <p id="cyc-z2prog-empty" class="run-hint hidden">Nog geen ritten gelabeld als zone 2-rit. Label
                             ritten in het tabblad "Mijn ritten".</p>
                         <div class="run-card">
-                            <h3>Aandeel zone 2 per rit</h3>
+                            <h3>Aandeel zone 1–2 per rit</h3>
                             <p class="run-hint">Groen = gelabeld als zone 2-rit, rood = gelabeld als geen zone 2, grijs
                                 = nog niet gelabeld.</p>
                             <p id="cyc-z2pct-empty" class="run-hint hidden">Nog geen ritten met hartslagzones.</p>
@@ -1062,8 +1066,9 @@
                             </div>
                         </div>
                         <div class="run-card">
-                            <h3>Snelheid in zone 2</h3>
-                            <p class="run-hint">Je gemiddelde snelheid op de momenten dat je in zone 2 zat. Stijgend =
+                            <h3>Snelheid in zone 1–2</h3>
+                            <p class="run-hint">Je gemiddelde snelheid op de momenten dat je in zone 1 of 2 zat (onder
+                                zone 3). Stijgend =
                                 sneller.</p>
                             <div class="run-chart run-chart-sm"><canvas id="cycZ2SpeedChart"></canvas></div>
                         </div>
@@ -1090,7 +1095,7 @@
                             <h3>Zone 2-labels voorstellen</h3>
                             <p id="cyc-suggest-info" class="run-hint"></p>
                             <div class="run-form">
-                                <label class="run-field">Zone 2-rit vanaf (% in zone 2)
+                                <label class="run-field">Zone 2-rit vanaf (% in zone 1–2)
                                     <input type="number" id="cyc-z2-suggest-threshold" class="input-text" value="70"
                                         min="1" max="100"></label>
                                 <button id="cyc-suggest-btn" class="btn-secondary"

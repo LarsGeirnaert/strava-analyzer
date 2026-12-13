@@ -324,9 +324,9 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
 
     const { cleanSpeeds, smoothSpeeds, smoothPowers, rideMaxSpeed } = processSpeedAndPower(rawSpeeds, rawPowers, elevations);
 
-    const { avgSpeed, hrData, sport } = processActivityData(
+    const { avgSpeed, hrData, sport, maxSpeed } = processActivityData(
         latlngs, times, cleanSpeeds, smoothSpeeds, rawHr, totalDist, movingTimeMs,
-        displayName, forceType, startTime, endTime
+        displayName, forceType, startTime, endTime, distances, rideMaxSpeed
     );
 
     return {
@@ -336,7 +336,7 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
             distanceKm: totalDist.toFixed(2),
             elevationGain: Math.round(elevationGain),
             avgSpeed: avgSpeed.toFixed(1),
-            maxSpeed: rideMaxSpeed,
+            maxSpeed: maxSpeed,
             durationSec: movingTimeMs / 1000,
             elapsedSec: (endTime - startTime) / 1000,
             rideDate: startTime ? startTime.toISOString() : new Date().toISOString(),
@@ -356,154 +356,6 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
     };
 }
 
-    const latlngs = [], elevations = [], distances = [], times = [];
-    let rawSpeeds = [], rawPowers = [];
-    let rawHr = []; // hartslag per punt (Garmin: <gpxtpx:hr>)
-    let totalDist = 0, elevationGain = 0;
-    let startTime = null, endTime = null;
-    
-    // NIEUW: Teller voor de tijd dat je écht fietst
-    let movingTimeMs = 0; 
-
-    // NIEUW:
-    const riderWeight = window.userWeights ? window.userWeights.rider : 75;
-    const bikeWeight = window.userWeights ? window.userWeights.bike : 9;
-    const totalWeight = riderWeight + bikeWeight;
-
-    for (let i = 0; i < trkpts.length; i++) {
-        let lat = parseFloat(trkpts[i].getAttribute('lat'));
-        let lon = parseFloat(trkpts[i].getAttribute('lon'));
-        let ele = parseFloat(trkpts[i].getElementsByTagName('ele')[0]?.textContent || 0);
-        let timeStr = trkpts[i].getElementsByTagName('time')[0]?.textContent;
-
-        if (!isNaN(lat) && !isNaN(lon)) {
-            const t = new Date(timeStr || new Date().getTime() + i*1000);
-            latlngs.push([lat, lon]); elevations.push(ele); times.push(t);
-
-            // Hartslag uit de Garmin TrackPointExtension (namespace-onafhankelijk)
-            const hrNode = trkpts[i].getElementsByTagNameNS('*', 'hr')[0];
-            const hrVal = hrNode ? parseInt(hrNode.textContent, 10) : NaN;
-            rawHr.push(hrVal >= 30 && hrVal <= 230 ? hrVal : null);
-
-            let currentSpeed = 0;
-            let currentPower = 0;
-
-            if(i === 0) {
-                startTime = t;
-                rawSpeeds.push(0); rawPowers.push(0);
-            } else {
-                const prevLat = latlngs[i-1][0]; const prevLon = latlngs[i-1][1];
-                const distDiff = getDistanceFromLatLonInKm(prevLat, prevLon, lat, lon);
-                totalDist += distDiff;
-
-                const prevEle = elevations[i-1];
-                const eleDiff = ele - prevEle;
-                if (eleDiff > 0) elevationGain += eleDiff;
-
-                const timeDiffMs = t - times[i-1];
-                const timeDiffHours = timeDiffMs / 3600000;
-
-                if (timeDiffHours > 0.0000001 && distDiff > 0) {
-                    currentSpeed = distDiff / timeDiffHours;
-                }
-
-                if(currentSpeed > 100 || isNaN(currentSpeed)) {
-                    currentSpeed = rawSpeeds[i-1] || 0;
-                }
-
-                // NIEUW: Als je sneller gaat dan 2 km/u, tel de tijd dan op bij de beweegtijd
-                if (currentSpeed > 2.0) {
-                    movingTimeMs += timeDiffMs;
-                }
-
-                const v = currentSpeed / 3.6;
-                const grade = (distDiff * 1000) > 0 ? eleDiff / (distDiff * 1000) : 0;
-                if (v > 1) {
-                    const pRolling = 9.8 * totalWeight * v * 0.005;
-                    const pGravity = 9.8 * totalWeight * v * grade;
-                    const pDrag = 0.5 * 1.225 * 0.4 * v * v * v;
-                    currentPower = Math.max(0, pRolling + pGravity + pDrag);
-                }
-                rawSpeeds.push(currentSpeed);
-                rawPowers.push(currentPower);
-            }
-            endTime = t;
-            distances.push(totalDist);
-        }
-    }
-
-    const cleanSpeeds = applyMedianFilter(rawSpeeds, 5);
-    const smoothSpeeds = smoothArray(cleanSpeeds, 4);
-    const smoothPowers = smoothArray(rawPowers, 6);
-
-    let rideMaxSpeed = 0;
-    if (smoothSpeeds.length > 0) {
-        const validSpeeds = smoothSpeeds.filter(s => !isNaN(s) && s < 85);
-        if (validSpeeds.length > 0) {
-            rideMaxSpeed = Math.max(...validSpeeds);
-        }
-    }
-
-    // AANGEPAST: Gebruik nu movingTimeMs voor de gemiddelde snelheid!
-    const movingHours = movingTimeMs / 3600000;
-    const avgSpeed = movingHours > 0 ? totalDist / movingHours : 0;
-
-    // --- Soort activiteit: fiets of hardlopen ---
-    const typeTag = (xmlDoc.querySelector('trk > type') || xmlDoc.getElementsByTagName('type')[0])?.textContent || '';
-    const gpxName = xmlDoc.getElementsByTagName('name')[0]?.textContent || '';
-    const sport = forceType || (window.detectSport
-        ? window.detectSport(typeTag, `${gpxName} ${fileName}`, avgSpeed, rideMaxSpeed)
-        : 'ride');
-
-    // Bij hardlopen is de punt-tot-punt snelheid te gevoelig voor GPS-sprongen (vooral bij de start)
-    if (sport === 'run') {
-        const runMax = computeRunMaxSpeed(distances, times);
-        rideMaxSpeed = runMax > 0 ? runMax : Math.min(rideMaxSpeed, avgSpeed * 1.5);
-    }
-
-    // --- Hartslag: gaten opvullen, pieken uitfilteren (polsmeting kan "cadence lock" hebben) ---
-    let hrSmooth = [];
-    let avgHr = 0, maxHr = 0, hrZones = null;
-    const validHr = rawHr.filter(v => v !== null);
-    const hrMaxSetting = window.getHrSettings ? window.getHrSettings().max : 190;
-    if (validHr.length > Math.max(10, rawHr.length * 0.3)) {
-        let last = validHr[0];
-        const filled = rawHr.map(v => { if (v !== null) last = v; return last; });
-        hrSmooth = smoothArray(applyMedianFilter(filled, 5), 2).map(v => Math.round(v));
-        avgHr = Math.round(hrSmooth.reduce((s, v) => s + v, 0) / hrSmooth.length);
-        maxHr = Math.max(...hrSmooth);
-        hrZones = window.computeZoneSeconds ? window.computeZoneSeconds(hrSmooth, times, hrMaxSetting) : null;
-    }
-
-    const segments = calculateFastestSegments(distances, times, sport === 'run');
-    const runMetrics = (hrSmooth.length && window.computeRunMetrics) ? window.computeRunMetrics(hrSmooth, times, distances) : null;
-
-    return {
-        xmlString: xmlString,
-        fileName: displayName,
-        summary: {
-            distanceKm: totalDist.toFixed(2),
-            elevationGain: Math.round(elevationGain),
-            avgSpeed: avgSpeed.toFixed(1), // Dit klopt nu veel beter!
-            maxSpeed: parseFloat(rideMaxSpeed.toFixed(1)),
-            durationSec: movingTimeMs / 1000, // We slaan nu de BEWEEGTIJD op
-            elapsedSec: (endTime - startTime) / 1000, // En de originele verstreken tijd voor de zekerheid
-            rideDate: startTime ? startTime.toISOString() : new Date().toISOString(),
-            segments: segments,
-            type: sport,
-            hasHr: hrSmooth.length > 0,
-            avgHr: avgHr || null,
-            maxHr: maxHr || null,
-            hrZones: hrZones,
-            hrZonesSig: hrSmooth.length && window.getZoneSig ? window.getZoneSig() : null,
-            hrDrift: runMetrics ? runMetrics.hrDrift : null,
-            z2Speed: runMetrics ? runMetrics.z2Speed : null,
-            metricsV: runMetrics ? window.METRICS_V : null,
-            hrMaxUsed: hrSmooth.length ? hrMaxSetting : null
-        },
-        uiData: { latlngs, elevations, distances, speeds: smoothSpeeds, powers: smoothPowers, durationMs: movingTimeMs, times, hr: hrSmooth }
-    };
-}
 
 function calculateFastestSegments(distances, times, isRun = false) {
     const results = [];
@@ -656,7 +508,7 @@ function processSpeedAndPower(rawSpeeds, rawPowers, elevations) {
     return { cleanSpeeds, smoothSpeeds, smoothPowers, rideMaxSpeed };
 }
 
-function processActivityData(latlngs, times, cleanSpeeds, smoothSpeeds, rawHr, totalDist, movingTimeMs, displayName, forceType, startTime, endTime) {
+function processActivityData(latlngs, times, cleanSpeeds, smoothSpeeds, rawHr, totalDist, movingTimeMs, displayName, forceType, startTime, endTime, distances, rideMaxSpeed) {
     const movingHours = movingTimeMs / 3600000;
     const avgSpeed = movingHours > 0 ? totalDist / movingHours : 0;
 
@@ -667,19 +519,21 @@ function processActivityData(latlngs, times, cleanSpeeds, smoothSpeeds, rawHr, t
         ? window.detectSport(typeTag, `${gpxName} ${displayName}`, avgSpeed, Math.min(avgSpeed * 1.5, 50))
         : 'ride');
 
+    let maxSpeed = rideMaxSpeed;
     if (sport === 'run') {
-        const runMax = computeRunMaxSpeed(latlngs.map((_, i) => latlngs.slice(0, i+1).reduce((acc, [lat, lon]) => acc + getDistanceFromLatLonInKm(lat, lon, lat, lon), 0)), times);
-        rideMaxSpeed = runMax > 0 ? runMax : Math.min(rideMaxSpeed, avgSpeed * 1.5);
+        // Gemiddelde over een venster van 15 s, zodat GPS-sprongen de max. snelheid niet opblazen
+        const runMax = computeRunMaxSpeed(distances, times);
+        maxSpeed = runMax > 0 ? runMax : Math.min(rideMaxSpeed, avgSpeed * 1.5);
     }
 
-    const hrData = processHeartrateData(rawHr, times, smoothSpeeds);
+    const hrData = processHeartrateData(rawHr, times, smoothSpeeds, distances);
     hrData.hrZonesSig = window.getZoneSig ? window.getZoneSig() : null;
     hrData.metricsV = window.METRICS_V || 2;
 
-    return { avgSpeed, hrData, sport };
+    return { avgSpeed, hrData, sport, maxSpeed };
 }
 
-function processHeartrateData(rawHr, times, smoothSpeeds) {
+function processHeartrateData(rawHr, times, smoothSpeeds, distances) {
     const validHr = rawHr.filter(v => v !== null);
     const hrMaxSetting = window.getHrSettings ? window.getHrSettings().max : 190;
     let hrSmooth = [];
@@ -695,7 +549,7 @@ function processHeartrateData(rawHr, times, smoothSpeeds) {
     }
 
     const runMetrics = (hrSmooth.length && window.computeRunMetrics) ?
-        window.computeRunMetrics(hrSmooth, times, smoothSpeeds.map((_, i) => i)) : null;
+        window.computeRunMetrics(hrSmooth, times, distances) : null;
 
     return {
         hasHr: hrSmooth.length > 0,
@@ -1262,6 +1116,9 @@ window.startCinematicReplay = async function() {
             const blob = await window.supabaseAuth.getActivityFile(ghostRideMeta.id);
             const text = await blob.text();
             ghostData = window.parseGPXData(text, ghostRideMeta.fileName, true);
+        } catch (e) {
+            console.error("Fout bij ophalen ghost rit:", e);
+        }
     }
 
     // UI klaarmaken
@@ -1420,11 +1277,13 @@ let csHoverFullPath = null;
 let csSelectedIndices = new Set();
 let csSelectedPolylines = [];
 
-const originalSwitchTab = window.switchTab;
-window.switchTab = function(tabName) {
-    originalSwitchTab(tabName);
-    if (tabName === 'segment-builder') setTimeout(initCSMap, 150);
-};
+if (window.switchTab) {
+    const originalSwitchTab = window.switchTab;
+    window.switchTab = function(tabName) {
+        originalSwitchTab(tabName);
+        if (tabName === 'segment-builder') setTimeout(initCSMap, 150);
+    };
+}
 
 function initCSMap() {
     if (csMap) { csMap.invalidateSize(); updateCSMapTheme(); return; }
