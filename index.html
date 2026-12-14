@@ -186,8 +186,8 @@
                             <div class="btn-group">
                                 <button id="btn-chart-ytd" class="btn-tab active"
                                     onclick="switchCompareChart('ytd')">YTD Progressie</button>
-                                <button id="btn-chart-month" class="btn-tab" onclick="switchCompareChart('month')">Per
-                                    Maand</button>
+                                <button id="btn-chart-month" class="btn-tab" onclick="switchCompareChart('month')">Km per Maand</button>
+                                <button id="btn-chart-hours" class="btn-tab" onclick="switchCompareChart('hours')">Uren per Maand</button>
                             </div>
                         </div>
                         <div id="wrapper-ytd" class="chart-wrapper">
@@ -195,6 +195,9 @@
                         </div>
                         <div id="wrapper-month" class="chart-wrapper hidden">
                             <canvas id="monthlyComparisonChart"></canvas>
+                        </div>
+                        <div id="wrapper-hours" class="chart-wrapper hidden">
+                            <canvas id="monthlyHoursChart"></canvas>
                         </div>
                     </div>
 

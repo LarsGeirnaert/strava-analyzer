@@ -495,7 +495,7 @@ window.downloadRouteGPX = function() {
     const name = document.getElementById('route-name-input').value || "Mijn_Route";
     const flatCoords = routeSegments.flat();
     
-    let gpxContent = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Strava 3.0">\n  <trk>\n    <name>${name}</name>\n    <trkseg>\n`;
+    let gpxContent = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Strava 3.0">\n  <trk>\n    <name>${escapeHtml(name)}</name>\n    <trkseg>\n`;
     
     flatCoords.forEach(c => { 
         gpxContent += `      <trkpt lat="${c[0]}" lon="${c[1]}"></trkpt>\n`; 
@@ -544,7 +544,7 @@ window.saveCreatedRoute = async function() {
     btn.innerText = "Bezig met opslaan..."; btn.disabled = true;
 
     const flatCoords = routeSegments.flat();
-    let gpxContent = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1"><trk><name>${name}</name><trkseg>`;
+    let gpxContent = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1"><trk><name>${escapeHtml(name)}</name><trkseg>`;
     flatCoords.forEach(c => { gpxContent += `<trkpt lat="${c[0]}" lon="${c[1]}"></trkpt>`; });
     gpxContent += `</trkseg></trk></gpx>`;
 
@@ -1712,13 +1712,21 @@ window.populateRideSummary = function(act) {
 window.switchCompareChart = function(type) {
     document.getElementById('btn-chart-ytd').classList.toggle('active', type === 'ytd');
     document.getElementById('btn-chart-month').classList.toggle('active', type === 'month');
+    const btnHours = document.getElementById('btn-chart-hours');
+    if (btnHours) btnHours.classList.toggle('active', type === 'hours');
+
+    document.getElementById('wrapper-ytd').classList.add('hidden');
+    document.getElementById('wrapper-month').classList.add('hidden');
+    const wrapHours = document.getElementById('wrapper-hours');
+    if (wrapHours) wrapHours.classList.add('hidden');
 
     if (type === 'ytd') {
         document.getElementById('wrapper-ytd').classList.remove('hidden');
-        document.getElementById('wrapper-month').classList.add('hidden');
-    } else {
-        document.getElementById('wrapper-ytd').classList.add('hidden');
+    } else if (type === 'month') {
         document.getElementById('wrapper-month').classList.remove('hidden');
+    } else if (type === 'hours') {
+        if (wrapHours) wrapHours.classList.remove('hidden');
+        if (allActivitiesCache) renderMonthlyHoursChart(allActivitiesCache);
     }
 };
 
@@ -1790,6 +1798,92 @@ function renderMonthlyComparisonChart(activities) {
         }
     });
 }
+
+window.renderMonthlyHoursChart = function(activities) {
+    const canvas = document.getElementById('monthlyHoursChart');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    safeDestroyChart('monthlyHoursChart');
+
+    const currentYear = new Date().getFullYear();
+    const yearlyData = {};
+
+    activities.forEach(act => {
+        if (!isRide(act) && !isRun(act)) return;
+        const d = new Date(act.summary.rideDate);
+        const y = d.getFullYear();
+        if (!yearlyData[y]) yearlyData[y] = new Array(12).fill(0);
+        // Uren = duur in seconden gedeeld door 3600
+        const hours = (parseFloat(act.summary.durationSec) || 0) / 3600;
+        yearlyData[y][d.getMonth()] += hours;
+    });
+
+    if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
+
+    const sortedYears = Object.keys(yearlyData).sort((a, b) => b - a);
+    const pastColors = ['#888888', '#00acc1', '#10B981', '#F59E0B', '#EF4444'];
+
+    const datasets = sortedYears.map((year, index) => {
+        const isCurrent = parseInt(year) === currentYear;
+        const color = isCurrent ? '#10B981' : (pastColors[index - 1] || '#555555');
+
+        return {
+            label: `Uren ${year}`,
+            data: yearlyData[year].map(v => parseFloat(v.toFixed(1))),
+            borderColor: color,
+            backgroundColor: isCurrent ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
+            borderWidth: isCurrent ? 3 : 2,
+            borderDash: isCurrent ? [] : [5, 5],
+            fill: isCurrent,
+            tension: 0.4,
+            pointRadius: isCurrent ? 4 : 0,
+            pointBackgroundColor: color,
+            order: isCurrent ? 0 : 1
+        };
+    });
+
+    const isDark = document.body.classList.contains('dark-mode');
+    const chartTextColor = isDark ? '#f0f0f0' : '#333333';
+    const chartTextMuted = isDark ? '#aaaaaa' : '#666666';
+    const chartGridColor = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+
+    try {
+        activeCharts['monthlyHoursChart'] = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'],
+                datasets: datasets
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'top', labels: { color: chartTextColor, usePointStyle: true, padding: 20 } },
+                    tooltip: { 
+                        mode: 'index', 
+                        intersect: false, 
+                        backgroundColor: 'rgba(0, 0, 0, 0.8)', 
+                        titleColor: '#fff', 
+                        bodyColor: '#fff',
+                        callbacks: {
+                            label: c => `${c.dataset.label}: ${c.parsed.y} uur`
+                        }
+                    }
+                },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: chartTextMuted } },
+                    y: { 
+                        grid: { color: chartGridColor }, 
+                        ticks: { color: chartTextMuted },
+                        title: { display: true, text: 'Uren' }
+                    }
+                }
+            }
+        });
+    } catch (e) {
+        console.error("Fout bij aanmaken uren chart:", e);
+    }
+};
 
 window.loadRankings = async function(distArg) {
     // Destroy existing chart first
@@ -1888,7 +1982,7 @@ window.loadRankings = async function(distArg) {
                 </div>
             </div>
             <div style="text-align:right;">
-                <strong style="font-size:1.2rem; color:var(--primary);" class="stat-value">${rankSport === 'run' ? (item.speed > 0 ? window.fmtPaceMin(60 / item.speed) : '–') : item.speed.toFixed(1)} <small>/km</small></strong>
+                <strong style="font-size:1.2rem; color:var(--primary);" class="stat-value">${rankSport === 'run' ? `${item.speed > 0 ? window.fmtPaceMin(60 / item.speed) : '–'} <small>/km</small>` : `${item.speed.toFixed(1)} <small>km/u</small>`}</strong>
             </div>
         `;
         div.addEventListener('click', () => {
@@ -1901,52 +1995,6 @@ window.loadRankings = async function(distArg) {
     listEl.appendChild(fragment);
 
     // Show progression chart if we have multiple results
-    if (rankingData.length > 1) {
-        document.getElementById('segment-progression-container').classList.remove('hidden');
-        setTimeout(() => {
-            updateTrendChart(rankingData);
-        }, 50);
-    } else {
-        document.getElementById('segment-progression-container').classList.add('hidden');
-    }
-};
-
-    const fragment = document.createDocumentFragment();
-    rankingData.forEach((item, i) => {
-        const rankLabel = i === 0 ? '1st' : i === 1 ? '2nd' : i === 2 ? '3rd' : `${i+1}th`;
-        const color = i === 0 ? 'var(--medal-gold)' : i === 1 ? 'var(--medal-silver)' : i === 2 ? 'var(--medal-bronze)' : 'var(--text-muted)';
-        
-        const totSec = Math.floor(item.timeMs / 1000);
-        const h = Math.floor(totSec / 3600);
-        const m = Math.floor((totSec % 3600) / 60);
-        const s = totSec % 60;
-        const timeStr = h > 0 ? `${h}:${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}` : `${m}:${s.toString().padStart(2,'0')}`;
-
-        const div = document.createElement('div');
-        div.className = 'dash-list-item';
-        div.style.cursor = 'pointer';
-        div.innerHTML = `
-            <div style="display:flex; align-items:center; gap:16px;">
-                <span style="font-weight:800; color:${color}; width:40px; text-align:center; font-size:1.1rem;">${rankLabel}</span>
-                <div>
-                    <strong style="font-size:1rem; display:block; color:var(--text-main);">${escapeHtml(item.activity.fileName)}</strong>
-                    <small class="sub-text">${item.date.toLocaleDateString()} • ${timeStr}</small>
-                </div>
-            </div>
-            <div style="text-align:right;">
-                <strong style="font-size:1.2rem; color:var(--primary);" class="stat-value">${rankSport === 'run' ? `${window.fmtPaceMin(60 / item.speed)} <small>/km</small>` : `${item.speed.toFixed(1)} <small>km/u</small>`}</strong>
-            </div>
-        `;
-        div.addEventListener('click', () => {
-            switchTab('analysis');
-            window.openRide(item.activity);
-        });
-        fragment.appendChild(div);
-    });
-
-    listEl.innerHTML = '';
-    listEl.appendChild(fragment);
-
     if (rankingData.length > 1) {
         document.getElementById('segment-progression-container').classList.remove('hidden');
         setTimeout(() => {
