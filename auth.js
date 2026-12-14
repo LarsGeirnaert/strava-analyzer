@@ -27,13 +27,13 @@ window.supabaseAuth = {
     async getProfile(userId = null) {
         if (!currentUser && !userId) return null;
         const targetId = userId || currentUser.id;
-        
+
         const { data, error } = await supabaseClient
             .from('profiles')
             .select('id, display_name')
             .eq('id', targetId)
             .maybeSingle(); // FIX: maybeSingle voorkomt de 406 error als je nog geen profiel hebt!
-            
+
         if (error) console.error("Fout bij ophalen profiel:", error);
         return data;
     },
@@ -42,13 +42,16 @@ window.supabaseAuth = {
         if (!currentUser) throw new Error("Niet ingelogd");
         const { error } = await supabaseClient
             .from('profiles')
-            .upsert({ 
-                id: currentUser.id, 
+            .upsert({
+                id: currentUser.id,
                 display_name: displayName,
                 updated_at: new Date().toISOString()
             });
-            
-        if (error) throw error;
+
+        if (error) {
+            console.error("Fout bij bijwerken profiel:", error);
+            throw error;
+        }
     },
 
     async searchProfiles(searchTerm) {
@@ -57,12 +60,15 @@ window.supabaseAuth = {
             .select('id, display_name')
             .ilike('display_name', `%${searchTerm}%`) // Zoekt op (delen van) de naam
             .limit(20);
-            
-        if (error) throw error;
-        return data;
+
+        if (error) {
+            console.error("Fout bij zoeken profielen:", error);
+            return [];
+        }
+        return data || [];
     },
     // --- EINDE SOCIALE FUNCTIES ---
-    
+
     // Gelijktijdige aanroepen (dashboard, hardlopen, fietsen...) delen één netwerkverzoek
     _listPromise: null,
     listActivities() {
@@ -76,10 +82,10 @@ window.supabaseAuth = {
     async _listActivitiesRaw() {
         const { data, error } = await supabaseClient
             .from('activities')
-            .select('id, user_id, file_name, summary, ride_date') 
+            .select('id, user_id, file_name, summary, ride_date')
             .eq('user_id', currentUser.id)
             .order('ride_date', { ascending: false });
-        
+
         if (error) throw error;
         return data.map(d => ({ ...d, fileName: d.file_name }));
     },
@@ -90,7 +96,7 @@ window.supabaseAuth = {
             .select('file_data')
             .eq('id', id)
             .single();
-            
+
         if (error) throw error;
         return new Blob([new Uint8Array(data.file_data)], { type: 'application/xml' });
     },
@@ -134,16 +140,16 @@ window.supabaseAuth = {
 
     async updateActivitySummary(id, newSummary) {
         if (!currentUser) throw new Error("Niet ingelogd");
-        
+
         // We sturen de update en vragen DIRECT de data terug (.select())
         const { data, error } = await supabaseClient
             .from('activities')
             .update({ summary: newSummary })
             .eq('id', id)
-            .select(); 
-        
+            .select();
+
         if (error) {
-            console.error("Supabase Error:", error);
+            console.error("Supabase Error bij update:", error);
             throw error;
         }
         // RLS blokkeert een update stil (0 rijen, geen fout): dat melden we nu wel
@@ -179,7 +185,7 @@ window.supabaseAuth = {
         const { data, error } = await supabaseClient
             .from('user_municipalities')
             .select('municipality_name');
-            
+
         if (error) { console.error(error); return []; }
         return data.map(row => row.municipality_name);
     }

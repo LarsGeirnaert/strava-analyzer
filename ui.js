@@ -1,4 +1,5 @@
 // ui.js - Dashboard, Recap, Rankings, ROUTE PLANNER, Heatmap, Squadrats & Theming
+// Core state - lazily initialized to avoid race conditions with DOM
 
 let allActivitiesCache = null;
 let muniMap = null;
@@ -19,6 +20,22 @@ const ACTIVITY_PAGE_SIZE = 25;
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+// Debounce helper - voorkomt excessive re-renders bij resize/layout events
+function debounce(fn, wait) {
+    let timeout = null;
+    return function(...args) {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => fn.apply(this, args), wait);
+    };
+}
+
+// Helper functies om activiteit-types te checken (wordt gebruikt in rankings, filters, etc.)
+// Fiets ritten hebben type 'ride', hardloopritten hebben type 'run', routes hebben type 'route'
+const isRide = a => !!(a && a.summary && a.summary.type === 'ride');
+const isRun = a => !!(a && a.summary && a.summary.type === 'run');
+
+// Initieel theme datum (wordt na DOMContentLoaded in de main handler bijgewerkt)
 let currentCalDate = new Date();
 
 let waypoints = [];
@@ -33,6 +50,7 @@ let heatmapSliderDate = null;
 let sortedHeatmapActs = [];
 let heatmapLayers = []; 
 
+// Region definitions for municipality heatmap
 const REGIONS = [
     { code: 'be', url: 'communes.json', type: 'topojson', nameFields: ['Gemeente', 'name', 'NAME_4', 'Name'] },
     { code: 'nl', url: 'https://cartomap.github.io/nl/wgs84/gemeente_2023.geojson', type: 'geojson', nameFields: ['statnaam'] }
@@ -107,17 +125,26 @@ window.setRankSport = function(sport) {
     window.switchRankingTab(currentRankTab);
 };
 
-window.showToast = function(message, type = 'success') {
+window.showToast = function(message, type = 'success', duration = 3500) {
     let container = document.getElementById('toast-container');
     if (!container) {
         container = document.createElement('div');
         container.id = 'toast-container';
+        container.style.cssText = 'position: fixed; bottom: 24px; right: 24px; z-index: 10000; display: flex; flex-direction: column; gap: 10px;';
         document.body.appendChild(container);
     }
     
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerText = message;
+    toast.style.cssText = 'background: var(--bg-card); color: var(--text-main); padding: 12px 18px; border-radius: var(--radius-sm); box-shadow: var(--shadow-md); border: 1px solid var(--border-strong); border-left: 3px solid; transition: transform 250ms ease; font-weight: 500; font-size: 0.9rem;';
+    // Set accent color based on type
+    const colorMap = {
+        success: 'var(--success)',
+        error: 'var(--danger)',
+        info: 'var(--primary)'
+    };
+    toast.style.borderLeftColor = colorMap[type] || colorMap.success;
+    toast.innerHTML = message;
     container.appendChild(toast);
     
     requestAnimationFrame(() => {
@@ -127,7 +154,7 @@ window.showToast = function(message, type = 'success') {
     setTimeout(() => {
         toast.classList.remove('show');
         setTimeout(() => toast.remove(), 300);
-    }, 3500);
+    }, duration);
 };
 
 function calculateTrendLine(data) {
@@ -138,6 +165,14 @@ function calculateTrendLine(data) {
     const slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
     const intercept = (sumY - slope * sumX) / n;
     return data.map((_, i) => slope * i + intercept);
+}
+
+// Safe chart destroy helper - voorkomt errors bij hercreëren
+function safeDestroyChart(chartKey) {
+    if (activeCharts[chartKey]) {
+        activeCharts[chartKey].destroy();
+        delete activeCharts[chartKey];
+    }
 }
 
 window.switchTab = function(tabName) {
@@ -158,7 +193,8 @@ window.switchTab = function(tabName) {
         }
     }
 
-    setTimeout(() => {
+    // Use debounced resize to prevent layout thrashing
+    const debouncedResize = debounce(() => {
         if(tabName === 'analysis' && typeof map !== 'undefined' && map) {
             map.invalidateSize();
             if (typeof activeSegment !== 'undefined' && activeSegment && typeof segmentLayer !== 'undefined' && segmentLayer) {
@@ -178,6 +214,11 @@ window.switchTab = function(tabName) {
             initSquadratMap();
         }
     }, 150);
+
+    // First immediate run, then debounced for any rapid tab switches
+    debouncedResize();
+    // Set timeout for potential second rapid invocation
+    setTimeout(debouncedResize, 150);
 
     if(tabName === 'dashboard') updateDashboard();
     if(tabName === 'recap') updateRecapView();
@@ -979,9 +1020,13 @@ window.renderYTDChart = function(activities) {
         };
     });
 
-    activeCharts['ytdChart'] = new Chart(ctx.getContext('2d'), {
-        type: 'line', data: { labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'], datasets: datasets },
-        options: { responsive: true, maintainAspectRatio: false }
+        try {
+        activeCharts['ytdChart'] = new Chart(ctx.getContext('2d'), {
+            type: 'line', data: { labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'], datasets: datasets },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+    } catch (e) {
+        console.error("Fout bij aanmaken YTD chart:", e);
     });
 };
 
@@ -1019,9 +1064,13 @@ window.renderMonthlyComparisonChart = function(activities) {
         };
     });
 
-    activeCharts['monthlyCompChart'] = new Chart(ctx.getContext('2d'), {
-        type: 'line', data: { labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'], datasets: datasets },
-        options: { responsive: true, maintainAspectRatio: false }
+        try {
+        activeCharts['monthlyCompChart'] = new Chart(ctx.getContext('2d'), {
+            type: 'line', data: { labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'], datasets: datasets },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+    } catch (e) {
+        console.error("Fout bij aanmaken maandelijkse chart:", e);
     });
 };
 
@@ -1081,27 +1130,31 @@ function renderRecapChart(activities, monthMode, year) {
     gradient.addColorStop(0, 'rgba(252, 82, 0, 0.5)'); 
     gradient.addColorStop(1, 'rgba(252, 82, 0, 0.0)'); 
 
-    activeCharts['recap'] = new Chart(ctx, {
-        type: chartType,
-        data: {
-            labels: labels,
-            datasets: [{
-                label: labelText,
-                data: dataPoints,
-                backgroundColor: gradient,
-                borderColor: '#FC5200',
-                borderWidth: 2,
-                borderRadius: 4,
-                tension: 0.4,
-                fill: true
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            scales: { y: { beginAtZero: true }, x: { grid: { display: false } } },
-            plugins: { legend: { display: false } }
-        }
+        try {
+        activeCharts['recap'] = new Chart(ctx, {
+            type: chartType,
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: labelText,
+                    data: dataPoints,
+                    backgroundColor: gradient,
+                    borderColor: '#FC5200',
+                    borderWidth: 2,
+                    borderRadius: 4,
+                    tension: 0.4,
+                    fill: true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: { y: { beginAtZero: true }, x: { grid: { display: false } } },
+                plugins: { legend: { display: false } }
+            }
+        });
+    } catch (e) {
+        console.error("Fout bij aanmaken recap chart:", e);
     });
 }
 
@@ -1304,6 +1357,7 @@ window.changeTheme = function(themeName) {
     document.documentElement.setAttribute('data-theme', themeName);
     localStorage.setItem('theme', themeName);
     
+    // Update meta theme color
     const metaThemeColor = document.getElementById('theme-color-meta');
     if (metaThemeColor) {
         const colors = {
@@ -1316,11 +1370,17 @@ window.changeTheme = function(themeName) {
         metaThemeColor.setAttribute('content', colors[themeName] || '#03040B');
     }
     
+    // Update all map themes
     if (typeof updateCSMapTheme === 'function') updateCSMapTheme();
     if (typeof updateMuniMapTheme === 'function') updateMuniMapTheme();
     if (typeof updateSquadratMapTheme === 'function') updateSquadratMapTheme();
     
+    // Force chart re-render with new theme colors (charts use current colors but theme changes
+    // might affect background etc.)
     if (window.updateDashboard) window.updateDashboard();
+    
+    // Show feedback
+    window.showToast(`Thema gewijzigd naar ${themeName}`, 'info', 2000);
 };
 
 function updateMuniMapTheme() {
@@ -1730,18 +1790,29 @@ function renderMonthlyComparisonChart(activities) {
 }
 
 window.loadRankings = async function(distArg) {
-    if (activeCharts['segChart']) {
-        activeCharts['segChart'].destroy();
-        delete activeCharts['segChart'];
-    }
+    // Destroy existing chart first
+    safeDestroyChart('segChart');
 
     const listEl = document.getElementById('ranking-list');
+    if (!listEl) return;
+
+    // Show loading skeletons immediately
     listEl.innerHTML = `
         <div class="skeleton skeleton-list-item"></div>
         <div class="skeleton skeleton-list-item"></div>
     `;
 
-    if(!allActivitiesCache) allActivitiesCache = await window.supabaseAuth.listActivities();
+    // Lazily fetch activities if not already cached
+    if (!allActivitiesCache) {
+        try {
+            allActivitiesCache = await window.supabaseAuth.listActivities();
+        } catch (e) {
+            console.error("Fout bij laden activiteiten:", e);
+            window.showToast("Kon activiteiten niet laden", "error", 3000);
+            listEl.innerHTML = '<div class="empty-state">Kon activiteiten niet laden. Probeer opnieuw.</div>';
+            return;
+        }
+    }
 
     const selector = document.getElementById('segmentSelector');
     const selectedDist = parseInt(distArg || (selector ? selector.value : "5"));
@@ -1754,29 +1825,34 @@ window.loadRankings = async function(distArg) {
 
     let rankingData = [];
 
-    allActivitiesCache.forEach(act => {
-        if (!rankMatch(act)) return;
-        const rideElev = parseFloat(act.summary.elevationGain) || 0;
-        if (rideElev > maxElev) return;
+    if (allActivitiesCache) {
+        allActivitiesCache.forEach(act => {
+            if (!rankMatch(act)) return;
+            const rideElev = parseFloat(act.summary.elevationGain) || 0;
+            if (rideElev > maxElev) return;
 
-        const segs = act.summary.segments || [];
-        const match = segs.find(s => parseInt(s.distance) === selectedDist);
+            const segs = act.summary.segments || [];
+            const match = segs.find(s => parseInt(s.distance) === selectedDist);
 
-        if (match) {
-            rankingData.push({
-                activity: act,
-                speed: match.speed,
-                timeMs: match.timeMs,
-                date: new Date(act.summary.rideDate)
-            });
-        }
-    });
+            if (match) {
+                rankingData.push({
+                    activity: act,
+                    speed: match.speed,
+                    timeMs: match.timeMs,
+                    date: new Date(act.summary.rideDate)
+                });
+            }
+        });
+    }
 
     rankingData.sort((a,b) => b.speed - a.speed);
 
     if (topFilter !== 'all') {
         rankingData = rankingData.slice(0, parseInt(topFilter));
     }
+
+    // Clear skeletons and render results
+    listEl.innerHTML = '';
 
     if (rankingData.length === 0) {
         listEl.innerHTML = `
@@ -1786,6 +1862,52 @@ window.loadRankings = async function(distArg) {
             </div>`;
         return;
     }
+
+    const fragment = document.createDocumentFragment();
+    rankingData.forEach((item, i) => {
+        const rankLabel = i === 0 ? '1e' : i === 1 ? '2e' : i === 2 ? '3e' : `${i+1}e`;
+        const color = i === 0 ? 'var(--medal-gold)' : i === 1 ? 'var(--medal-silver)' : i === 2 ? 'var(--medal-bronze)' : 'var(--text-muted)';
+        
+        const totSec = Math.floor(item.timeMs / 1000);
+        const h = Math.floor(totSec / 3600);
+        const m = Math.floor((totSec % 3600) / 60);
+        const s = totSec % 60;
+        const timeStr = h > 0 ? `${h}:${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}` : `${m}:${s.toString().padStart(2,'0')}`;
+
+        const div = document.createElement('div');
+        div.className = 'dash-list-item';
+        div.style.cursor = 'pointer';
+        div.innerHTML = `
+            <div style="display:flex; align-items:center; gap:16px;">
+                <span style="font-weight:800; color:${color}; width:40px; text-align:center; font-size:1.1rem;">${rankLabel}</span>
+                <div>
+                    <strong style="font-size:1rem; display:block; color:var(--text-main);">${escapeHtml(item.activity.fileName)}</strong>
+                    <small class="sub-text">${item.date.toLocaleDateString()} • ${timeStr}</small>
+                </div>
+            </div>
+            <div style="text-align:right;">
+                <strong style="font-size:1.2rem; color:var(--primary);" class="stat-value">${rankSport === 'run' ? (item.speed > 0 ? window.fmtPaceMin(60 / item.speed) : '–') : item.speed.toFixed(1)} <small>/km</small></strong>
+            </div>
+        `;
+        div.addEventListener('click', () => {
+            switchTab('analysis');
+            window.openRide(item.activity);
+        });
+        fragment.appendChild(div);
+    });
+
+    listEl.appendChild(fragment);
+
+    // Show progression chart if we have multiple results
+    if (rankingData.length > 1) {
+        document.getElementById('segment-progression-container').classList.remove('hidden');
+        setTimeout(() => {
+            updateTrendChart(rankingData);
+        }, 50);
+    } else {
+        document.getElementById('segment-progression-container').classList.add('hidden');
+    }
+};
 
     const fragment = document.createDocumentFragment();
     rankingData.forEach((item, i) => {
