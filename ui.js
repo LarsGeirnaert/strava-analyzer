@@ -1566,11 +1566,13 @@ window.handleHeatmapSlider = function(val) {
 function calculateSufferScores() {
     if (!allActivitiesCache) return;
     // Fietsen en hardlopen worden apart op een schaal van 1-100 gezet (je beste rit/run = 100)
+    // ONLY check activities with heart rate data (hasHr) for performance
+    const hasHr = act => !!(act.summary && act.summary.hasHr);
     const maxRaw = { run: 0, ride: 0 };
     const sportOf = act => act.summary.type === 'run' ? 'run' : 'ride';
 
     allActivitiesCache.forEach(act => {
-        if (!act.summary || act.summary.type === 'route') return;
+        if (!act.summary || act.summary.type === 'route' || !hasHr(act)) return;
         const dist = parseFloat(act.summary.distanceKm) || 0;
         const elev = parseFloat(act.summary.elevationGain) || 0;
         const spd = parseFloat(act.summary.avgSpeed) || 0;
@@ -1581,7 +1583,7 @@ function calculateSufferScores() {
 
     allActivitiesCache.forEach(act => {
         if (!act.summary) return;
-        if (act.summary.type === 'route') { act.summary.sufferScore = 0; return; }
+        if (act.summary.type === 'route' || !hasHr(act)) { act.summary.sufferScore = 0; return; }
         const max = maxRaw[sportOf(act)];
         if (max === 0) { act.summary.sufferScore = 0; }
         else {
