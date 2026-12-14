@@ -4,8 +4,8 @@
   "description": "Jouw geavanceerde dashboard en routeplanner voor wielrennen.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#03040B",
-  "theme_color": "#00F0FF",
+  "background_color": "#0B0F17",
+  "theme_color": "#FC4C02",
   "icons": [
     {
       "src": "https://cdn-icons-png.flaticon.com/512/3163/3163198.png",

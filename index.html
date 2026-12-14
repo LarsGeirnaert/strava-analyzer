@@ -8,7 +8,7 @@
     <!-- PWA & Theme Configuratie -->
     <title>Strava 3.0 - Dashboard</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#03040B" id="theme-color-meta">
+    <meta name="theme-color" content="#0B0F17" id="theme-color-meta">
     <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/3163/3163198.png">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,7 +28,7 @@
         document.documentElement.setAttribute('data-theme', savedTheme);
 
         const themeColors = {
-            'classic': '#FFFFFF', 'ocean': '#0F172A', 'gravel': '#1C1917',
+            'classic': '#0B0F17', 'ocean': '#0F172A', 'gravel': '#1C1917',
             'cyberpunk': '#03040B', 'stealth': '#000000'
         };
         const metaColor = document.getElementById('theme-color-meta');
@@ -1279,8 +1279,7 @@
                     </header>
 
                     <div class="stats-grid pad-view margin-bottom" style="padding-top: 0; padding-bottom: 0;">
-                        <div class="stat-widget"
-                            style="background: rgba(0, 240, 255, 0.05); border-color: var(--primary);">
+                        <div class="stat-widget" style="background: var(--primary-soft); border-color: var(--primary);">
                             <span class="stat-label" style="color: var(--primary);">Veroverde Gebieden</span>
                             <span class="stat-value" id="squadrat-count">0</span>
                         </div>
