@@ -84,7 +84,9 @@ window.openRide = async function(activity) {
 
     } catch (e) {
         console.error(e);
-        alert("Kon rit data niet ophalen.");
+        alert(e && e.code === 'NO_FILE_DATA'
+            ? "Van deze activiteit is geen GPX-bestand opgeslagen, dus ze kan niet geopend worden. Verwijder ze en upload het GPX-bestand opnieuw."
+            : "Kon rit data niet ophalen.");
     }
 };
 
@@ -221,6 +223,7 @@ function processGPXAndRender(xmlString, fileName, isExistingRide = false, existi
         }
     }
     // --- EINDE VAN DE FIX ---
+    return data;
 }
 
 function updateStats(dist, timeMs, speed, ele, power, maxSpeed) {
@@ -733,6 +736,7 @@ function updateMap(latlngs) {
 
     // Teken in één klap de volledige route (veel sneller!)
     polyline = L.polyline(latlngs, {color: '#FC5200', weight: 4, lineCap: 'round'}).addTo(map);
+    if (window.removeHrZoneLayer) window.removeHrZoneLayer();
 
     const boundsPolyline = L.polyline(latlngs);
     map.fitBounds(boundsPolyline.getBounds(), {
@@ -744,6 +748,9 @@ function updateMap(latlngs) {
     // Start- en eindpunt markeren
     L.circleMarker(latlngs[0], { radius: 6, fillColor: "#10B981", color: "#fff", weight: 2, opacity: 1, fillOpacity: 1 }).addTo(map); // Groen (Start)
     L.circleMarker(latlngs[latlngs.length - 1], { radius: 6, fillColor: "#EF4444", color: "#fff", weight: 2, opacity: 1, fillOpacity: 1 }).addTo(map); // Rood (Eind)
+
+    // Hartslagzones (als aangevinkt en er hartslagdata is)
+    if (window.refreshHrZoneLayer) window.refreshHrZoneLayer();
 }
 
 function highlightSegment(startIdx, endIdx, dist) {
@@ -906,6 +913,7 @@ window.togglePlayback = function() {
         }
 
         // NIEUW: Verberg de volledige route van de kaart
+        if (window.removeHrZoneLayer) window.removeHrZoneLayer();
         if (polyline && map.hasLayer(polyline)) {
             map.removeLayer(polyline);
         }
@@ -930,6 +938,7 @@ window.resetPlayback = function() {
     if(btn) btn.innerHTML = '▶ Speel Af';
     
     hidePointOnMap(); 
+    if (window.resetPlaybackZones) window.resetPlaybackZones();
 
     // NIEUW: Verwijder de groeiende lijn en herstel de volledige route
     if (playbackPolyline && map.hasLayer(playbackPolyline)) {
@@ -939,6 +948,7 @@ window.resetPlayback = function() {
     if (polyline && !map.hasLayer(polyline)) {
         polyline.addTo(map);
     }
+    if (window.refreshHrZoneLayer) window.refreshHrZoneLayer();
 };
 
 function animatePlayback() {
@@ -961,6 +971,9 @@ function animatePlayback() {
     if (playbackPolyline) {
         const currentPath = latlngs.slice(0, currentIndex + 1);
         playbackPolyline.setLatLngs(currentPath);
+        // Hartslagzones aangevinkt? Dan tekenen we de lijn in zonekleuren i.p.v. oranje
+        const zonesDrawn = window.updatePlaybackZones ? window.updatePlaybackZones(currentIndex) : false;
+        playbackPolyline.setStyle({ opacity: zonesDrawn ? 0 : 1 });
     }
 
     showPointOnMap(currentIndex);

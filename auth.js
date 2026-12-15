@@ -99,7 +99,7 @@ window.supabaseAuth = {
 
         if (error) throw error;
         const fd = data.file_data;
-        if (fd == null) throw new Error('Geen bestandsdata voor deze activiteit');
+        if (fd == null) { const err = new Error('Geen bestandsdata voor deze activiteit'); err.code = 'NO_FILE_DATA'; throw err; }
         let part;
         if (typeof fd === 'string') {
             // bytea komt als hex-string ("\\x3c3f...") terug, tekstkolom als gewone tekst
@@ -153,6 +153,7 @@ window.supabaseAuth = {
                 .select();
 
             if (error2) throw error2;
+            if (window.showToast) window.showToast('Let op: het GPX-bestand kon niet worden opgeslagen, alleen de samenvatting. Zie console.', 'error', 8000);
             return data2;
         }
         return data;

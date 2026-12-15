@@ -772,6 +772,120 @@
     };
 
     // ------------------------------------------------------------------
+    // 7b. HARTSLAGZONES OP DE KAART (aanvinkbaar bij ritten/runs met hartslag)
+    // ------------------------------------------------------------------
+    let hrZoneLayer = null;
+
+    function hrZonesWanted() {
+        const cb = document.getElementById('hr-zones-toggle');
+        return !!(cb && cb.checked);
+    }
+
+    function currentHasHr() {
+        return typeof currentRideData !== 'undefined' && currentRideData && currentRideData.uiData
+            && currentRideData.uiData.hr && currentRideData.uiData.hr.length > 1
+            && currentRideData.uiData.hr.length === currentRideData.uiData.latlngs.length;
+    }
+
+    window.removeHrZoneLayer = function () {
+        if (hrZoneLayer && typeof map !== 'undefined' && map) map.removeLayer(hrZoneLayer);
+        hrZoneLayer = null;
+        if (typeof polyline !== 'undefined' && polyline) polyline.setStyle({ opacity: 1 });
+    };
+
+    function renderHrZoneLegend() {
+        const el = document.getElementById('hr-zones-legend');
+        if (!el) return;
+        const b = window.getZoneBounds();
+        el.innerHTML = ZONES.map((z, i) => `<div class="hr-chip" style="border-color:${z.color};"><strong style="color:${z.color};">Z${z.n}</strong> ${b[i].lo}–${b[i].hi} bpm</div>`).join('');
+    }
+
+    // Tekent de route opnieuw, in stukken gekleurd naar de zone van elk punt
+    window.refreshHrZoneLayer = function () {
+        const wrap = document.getElementById('hr-zones-toggle-wrap');
+        const legend = document.getElementById('hr-zones-legend');
+        const hasHr = currentHasHr();
+        if (wrap) wrap.classList.toggle('hidden', !hasHr);
+
+        window.removeHrZoneLayer();
+        const on = hasHr && hrZonesWanted();
+        if (legend) legend.classList.toggle('hidden', !on);
+        if (!on || typeof map === 'undefined' || !map) return;
+        // Tijdens het afspelen blijft de oranje groeilijn zichtbaar; de zones komen terug bij stoppen
+        if (typeof isPlaying !== 'undefined' && isPlaying) return;
+
+        const ll = currentRideData.uiData.latlngs;
+        const hr = currentRideData.uiData.hr;
+        const colors = ZONES.map(z => z.color);
+        const group = L.layerGroup();
+
+        let curZone = zoneIndex(hr[0] || 0);
+        let path = [ll[0]];
+        for (let i = 1; i < ll.length; i++) {
+            const z = hr[i] ? zoneIndex(hr[i]) : curZone;
+            path.push(ll[i]);
+            if (z !== curZone) {
+                L.polyline(path, { color: colors[curZone], weight: 5, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(group);
+                path = [ll[i]];
+                curZone = z;
+            }
+        }
+        if (path.length > 1) L.polyline(path, { color: colors[curZone], weight: 5, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(group);
+
+        hrZoneLayer = group.addTo(map);
+        // De oranje basislijn blijft bestaan (nodig voor zoomen/afspelen), maar is onzichtbaar
+        if (typeof polyline !== 'undefined' && polyline) polyline.setStyle({ opacity: 0 });
+        if (typeof segmentLayer !== 'undefined' && segmentLayer) segmentLayer.bringToFront();
+        renderHrZoneLegend();
+    };
+
+    // Zones tijdens het afspelen: de groeiende lijn krijgt per stuk de kleur van de zone
+    let pbGroup = null, pbLive = null, pbIdx = 0, pbZone = 0, pbPath = [];
+
+    window.resetPlaybackZones = function () {
+        if (pbGroup && typeof map !== 'undefined' && map) map.removeLayer(pbGroup);
+        pbGroup = null; pbLive = null; pbIdx = 0; pbPath = [];
+    };
+
+    // Geeft true terug als de zonekleuren de lijn tekenen (dan verbergt app.js de oranje lijn)
+    window.updatePlaybackZones = function (idx) {
+        if (!currentHasHr() || !hrZonesWanted() || typeof map === 'undefined' || !map) {
+            if (pbGroup) window.resetPlaybackZones();
+            return false;
+        }
+        const ll = currentRideData.uiData.latlngs;
+        const hr = currentRideData.uiData.hr;
+        const colors = ZONES.map(z => z.color);
+        const mk = () => L.polyline(pbPath, { color: colors[pbZone], weight: 5, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(pbGroup);
+
+        if (pbGroup && idx < pbIdx) window.resetPlaybackZones();   // opnieuw begonnen
+        if (!pbGroup) {
+            pbGroup = L.layerGroup().addTo(map);
+            pbIdx = 0;
+            pbZone = zoneIndex(hr[0] || 0);
+            pbPath = [ll[0]];
+            pbLive = mk();
+        }
+        for (let i = pbIdx + 1; i <= idx && i < ll.length; i++) {
+            const z = hr[i] ? zoneIndex(hr[i]) : pbZone;
+            pbPath.push(ll[i]);
+            if (z !== pbZone) {
+                pbLive.setLatLngs(pbPath);
+                pbPath = [ll[i]];
+                pbZone = z;
+                pbLive = mk();
+            }
+        }
+        pbIdx = Math.max(pbIdx, idx);
+        pbLive.setLatLngs(pbPath);
+        return true;
+    };
+
+    document.addEventListener('change', function (e) {
+        if (e.target && e.target.id === 'hr-zones-toggle') { window.resetPlaybackZones(); window.refreshHrZoneLayer(); }
+    });
+
+    // ------------------------------------------------------------------
     // 8. ZONES AUTOMATISCH TOEPASSEN OP ALLE RITTEN
     // ------------------------------------------------------------------
     // Elke rit met hartslag bewaart zijn zone-tijden in de database (summary.hrZones) samen met
@@ -797,6 +911,7 @@
         if (!force && getSyncDone() === syncMarker()) return;
         zoneSyncRunning = true;
         let changed = 0, failed = 0, aborted = false;
+        const noFile = [];
         try {
             do {
                 zoneSyncAgain = false;
@@ -844,6 +959,12 @@
                             consecutiveFails = 0;
                         }
                     } catch (e) {
+                        if (e && e.code === 'NO_FILE_DATA') {
+                            // Geen GPX opgeslagen: niets om te herberekenen, dit is geen fout van de database
+                            if (!noFile.includes(act.fileName)) noFile.push(act.fileName);
+                            done++;
+                            continue;
+                        }
                         console.error('Zones bijwerken mislukt voor', act.fileName, e);
                         failed++;
                         // Database weigert updates? Dan niet alle ritten nutteloos blijven ophalen.
@@ -862,6 +983,10 @@
         // Alleen als alles gelukt is onthouden we dat de zones toegepast zijn
         if (!failed && !aborted) setSyncDone(syncMarker());
         else if (window.showToast) window.showToast('Zones bijwerken is niet voor alle ritten gelukt (zie console).', 'error');
+        if (noFile.length) {
+            console.warn('Activiteiten zonder opgeslagen GPX-bestand (overgeslagen):', noFile);
+            if (window.showToast) window.showToast(`${noFile.length} activiteit(en) zonder GPX-bestand overgeslagen: ${noFile.join(', ')}`, 'error', 8000);
+        }
         if (changed) {
             if (window.showToast) window.showToast(`Zones toegepast op ${changed} rit(ten)`, 'success');
             // Grafieken (zone 2-tijd per week) verversen als het hardloop-tabblad openstaat

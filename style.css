@@ -1,14 +1,3 @@
-/* ==========================================================================
-   STRAVA 3.0 - DARK SPORTS ANALYTICS DESIGN SYSTEM
-   Basis #0B0F17 - kaarten #131A26 - accent Strava-oranje #FC4C02 - highlight mint #00E5A0
-   Inter + tabular-nums - 12px radius - 20px kaart-padding - 150ms ease
-   Alle klassenamen en CSS-variabelen uit de vorige versie blijven bestaan, zodat
-   JavaScript, ID's en thema-wissel (data-theme) ongewijzigd werken.
-   ========================================================================== */
-
-/* ==========================================================================
-   1. TOKENS
-   ========================================================================== */
 :root {
     color-scheme: dark;
     --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -1032,6 +1021,88 @@ input[type=range]:focus { outline: none; }
 .hr-zone-time { text-align: right; font-size: 0.875rem; color: var(--text-main); }
 .hr-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .hr-chip { border: 1px solid; border-radius: 999px; padding: 3px 12px; font-size: 0.8125rem; color: var(--text-main); background: var(--hover-bg); }
+
+/* Checkbox toggle switch */
+.checkbox-toggle {
+    position: relative;
+    display: inline-block;
+    width: 44px; height: 24px;
+    margin-left: 16px;
+}
+
+.checkbox-toggle input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: var(--border-color);
+    transition: .3s;
+    border-radius: 24px;
+}
+
+.slider:before {
+    position: absolute;
+    content: "";
+    height: 18px; width: 18px;
+    left: 3px; bottom: 3px;
+    background-color: var(--primary);
+    transition: .3s;
+    border-radius: 50%;
+}
+
+.checkbox-toggle input:checked + .slider {
+    background-color: var(--primary);
+}
+
+.checkbox-toggle input:checked + .slider:before {
+    transform: translateX(20px);
+}
+
+/* 3D Flight HUD */
+.flight-hud {
+    position: absolute;
+    top: 20px; left: 20px;
+    display: flex; gap: 20px; align-items: center;
+    z-index: 100;
+    font-family: var(--font);
+}
+
+.flight-hud .stat-widget {
+    background: rgba(19, 26, 38, 0.8);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 8px 14px;
+    min-width: 80px;
+    text-align: center;
+}
+
+.flight-hud .stat-label {
+    font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 2px;
+}
+
+.flight-hud .stat-value {
+    font-size: 1.5rem; font-weight: 700; color: var(--text-main); letter-spacing: -0.02em;
+}
+
+.flight-hud .stat-value small {
+    font-size: 0.7rem; color: var(--text-muted);
+}
+
+.flight-marker {
+    width: 30px; height: 30px;
+    background: var(--primary);
+    border: 3px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 0 16px var(--primary-glow);
+    position: absolute;
+    z-index: 50;
+    transform: translate(-50%, -50%);
+}
 
 /* ==========================================================================
    11. HARDLOPEN & FIETSEN (tabs, kaarten, lijsten)

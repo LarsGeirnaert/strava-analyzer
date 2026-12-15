@@ -115,6 +115,8 @@
                         <li onclick="selectTheme('stealth', '🦇', 'Stealth Mode')"><span>🦇</span> Stealth Mode</li>
                     </ul>
                 </div>
+                <button id="btn-3d-flight" class="nav-btn" onclick="toggle3DFlightMode()"><i data-lucide="trending-up"
+                        style="width:16px;height:16px;margin-right:6px;"></i> 3D-vlucht</button>
                 <button id="logout-btn" class="nav-btn danger-text"><i data-lucide="log-out"></i><span
                         class="text">Uitloggen</span></button>
             </div>
@@ -695,6 +697,14 @@
                                 <option value="5">5x Snelheid</option>
                                 <option value="10" selected>10x Snelheid (Max)</option>
                             </select>
+                        </div>
+
+                        <div id="hr-zones-toggle-wrap" class="margin-bottom hidden">
+                            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                                <input type="checkbox" id="hr-zones-toggle">
+                                <span>Hartslagzones tonen op de kaart</span>
+                            </label>
+                            <div id="hr-zones-legend" class="hr-chips hidden" style="margin-top:8px;"></div>
                         </div>
 
                         <div class="upload-section hidden" id="manual-upload-section">
@@ -1327,6 +1337,77 @@
                 </div>
             </div>
 
+            <div id="view-3d-flight" class="view-section hidden">
+                <div class="muni-container">
+                    <header class="pad-view flex-header">
+                        <div>
+                            <h2>3D-vlucht</h2>
+                            <p class="sub-text">Vlieg door je rit met terrein en hartslagzones</p>
+                        </div>
+                        <div class="world-actions"
+                            style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+                            <div style="display: flex; align-items: center; gap: 8px;">
+                                <label style="font-size: 0.875rem; color: var(--text-main);">Terrein:</label>
+                                <input type="range" id="terrain-exaggeration" min="1" max="4" value="2.5"
+                                    style="width: 150px; accent-color: var(--primary);">
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 8px;">
+                                <label style="font-size: 0.875rem; color: var(--text-main);">Mobil:</label>
+                                <label class="checkbox-toggle">
+                                    <input type="checkbox" id="mobile-mode" checked>
+                                    <span class="slider round"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </header>
+
+                    <div class="map-wrapper" style="flex: 1; min-height: 600px; position: relative; margin-top: 16px;">
+                        <div id="maplibre-map" style="position: absolute; top:0; left:0; width:100%; height:100%;">
+                        </div>
+                        <div id="flight-loading" class="map-overlay-loader hidden">
+                            <div class="spinner"></div>
+                            <p>3D-kaart laden...</p>
+                        </div>
+                    </div>
+
+                    <div class="stats-grid pad-view margin-bottom" style="padding-top: 8px; padding-bottom: 0;">
+                        <div class="stat-widget" style="background: var(--primary-soft); border-color: var(--primary);">
+                            <span class="stat-label" style="color: var(--primary);">Snelheid</span>
+                            <span class="stat-value" id="flight-speed">0</span> <small>km/u</small>
+                        </div>
+                        <div class="stat-widget">
+                            <span class="stat-label">Hartslag</span>
+                            <span class="stat-value" id="flight-hr">0</span> <small>bpm</small>
+                        </div>
+                        <div class="stat-widget">
+                            <span class="stat-label">Hoogte</span>
+                            <span class="stat-value" id="flight-elev">0</span> <small>m</small>
+                        </div>
+                    </div>
+
+                    <div class="world-actions"
+                        style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+                        <button id="flight-prev-btn" class="btn-secondary" style="flex:1;" onclick="flyToPrevPoint()"><i
+                                data-lucide="chevron-left" style="width:16px;height:16px;margin-right:6px;"></i>
+                            Vorige</button>
+                        <button id="flight-play-btn" class="btn-primary" style="flex:1;" onclick="toggleFlightPlay()"><i
+                                data-lucide="play" style="width:16px;height:16px;margin-right:6px;"></i> Speel</button>
+                        <button id="flight-next-btn" class="btn-secondary" style="flex:1;" onclick="flyToNextPoint()"><i
+                                data-lucide="chevron-right" style="width:16px;height:16px;margin-left:6px;"></i>
+                            Volgende</button>
+                        <select id="flight-speed-select" class="input-select" style="width: auto; padding: 6px 10px;"
+                            onchange="setFlightSpeed(this.value)">
+                            <option value="0.5">0.5x</option>
+                            <option value="1">1x Snelheid</option>
+                            <option value="2">2x Snelheid</option>
+                            <option value="5">5x Snelheid</option>
+                            <option value="10">10x Snelheid</option>
+                            <option value="20">20x Snelheid</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
         </div>
     </div>
 
@@ -1367,6 +1448,10 @@
         lucide.createIcons();
     </script>
 
+    <!-- MapLibre GL JS -->
+    <script src="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.css" />
+
     <!-- PWA Service Worker Registratie -->
     <script>
         if ('serviceWorker' in navigator) {
@@ -1376,6 +1461,433 @@
                     .catch(err => console.warn('Strava 3.0: Service Worker registratie mislukt.', err));
             });
         }
+    </script>
+
+    <script>
+        // --- 3D VLUCHT WERKSCHEMA ---
+        let maplibreMap = null;
+        let flightMarker = null;
+        let isFlightPlaying = false;
+        let flightIndex = 0;
+        let flightSpeedSetting = 1; // 1 = 1x
+        let terrainExaggeration = 2.5;
+        let mobileMode = true;
+        let lastBearing = 0;
+        const emaAlpha = 0.3; // EMA smoothing factor
+        let emaBearing = 0;
+
+        function getThemeColor(varName, fallback) {
+            const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+            return val || fallback;
+        }
+
+        function toggle3DFlightMode() {
+            const view3d = document.getElementById('view-3d-flight');
+            const viewAnalysis = document.getElementById('view-analysis');
+
+            if (!currentRideData || !currentRideData.uiData || !currentRideData.uiData.latlngs) {
+                if (window.showToast) window.showToast("Geen rit geladen voor 3D-vlucht.", "error");
+                return;
+            }
+
+            // Toggle visibility
+            if (view3d.classList.contains('hidden')) {
+                // Open 3D view
+                view3d.classList.remove('hidden');
+                viewAnalysis.classList.add('hidden');
+
+                initMaplibreMap();
+                setupFlightControls();
+            } else {
+                // Close 3D view
+                isFlightPlaying = false;
+                view3d.classList.add('hidden');
+                if (window.switchTab) window.switchTab('analysis');
+            }
+        }
+
+        function initMaplibreMap() {
+            const mapContainer = document.getElementById('maplibre-map');
+            if (!mapContainer) return;
+
+            // Stop existing map if any
+            if (maplibreMap) {
+                maplibreMap.remove();
+                maplibreMap = null;
+            }
+
+            // Check if mobile mode
+            const mobileToggle = document.getElementById('mobile-mode');
+            mobileMode = window.innerWidth < 768 || (mobileToggle && mobileToggle.checked);
+            const primaryColor = getThemeColor('--primary', '#FC4C02');
+
+            // Create MapLibre map
+            maplibreMap = new maplibre.Map({
+                container: 'maplibre-map',
+                style: {
+                    "version": 8,
+                    "sources": {
+                        "osm": {
+                            "type": "raster",
+                            "tiles": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+                            "tileSize": 256,
+                            "attribution": "© OpenStreetMap"
+                        }
+                    },
+                    "layers": [
+                        {
+                            "id": "osm",
+                            "type": "raster",
+                            "source": "osm"
+                        }
+                    ]
+                },
+                center: [currentRideData.uiData.latlngs[0][1], currentRideData.uiData.latlngs[0][0]],
+                zoom: 14,
+                pitch: mobileMode ? 45 : 60,
+                bearing: 0,
+                antialias: !mobileMode
+            });
+
+            // Wait for map to load
+            maplibreMap.on('load', () => {
+                const loader = document.getElementById('flight-loading');
+                if (loader) loader.classList.add('hidden');
+
+                // Add terrain source with AWS Terrarium
+                maplibreMap.addSource('terrain', {
+                    'type': 'raster-dem',
+                    'tiles': ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+                    'tileSize': 256,
+                    'encoding': 'terrarium'
+                });
+
+                // Set terrain with exaggeration
+                maplibreMap.setTerrain({ 'source': 'terrain', 'exaggeration': terrainExaggeration });
+
+                // Add sky layer
+                maplibreMap.addLayer({
+                    'id': 'sky',
+                    'type': 'sky',
+                    'paint': {
+                        'sky-type': 'atmosphere',
+                        'sky-atmosphere-sun': [0.0, 0.0],
+                        'sky-atmosphere-sun-intensity': 0.5
+                    }
+                });
+
+                // Add flight path source
+                maplibreMap.addSource('flight-path', {
+                    'type': 'geojson',
+                    'data': {
+                        'type': 'Feature',
+                        'geometry': {
+                            'type': 'LineString',
+                            'coordinates': currentRideData.uiData.latlngs.map(l => [l[1], l[0]])
+                        }
+                    }
+                });
+
+                // Add flight path layer
+                maplibreMap.addLayer({
+                    'id': 'flight-path',
+                    'type': 'line',
+                    'source': 'flight-path',
+                    'layout': {
+                        'line-join': 'round',
+                        'line-cap': 'round'
+                    },
+                    'paint': {
+                        'line-color': primaryColor,
+                        'line-width': 8,
+                        'line-opacity': 0.9
+                    }
+                });
+
+                // Add flight marker
+                const markerEl = document.createElement('div');
+                markerEl.className = 'flight-marker';
+                markerEl.innerHTML = `<div style="width: 20px; height: 20px; background: ${primaryColor}; border-radius: 50%; box-shadow: 0 0 12px var(--primary-glow);"></div>`;
+                flightMarker = new maplibre.Marker(markerEl)
+                    .setLngLat([currentRideData.uiData.latlngs[0][1], currentRideData.uiData.latlngs[0][0]])
+                    .addTo(maplibreMap);
+
+                // Start playback
+                startPlayback();
+            });
+        }
+
+        // Handle resize once globally
+        window.addEventListener('resize', () => {
+            if (maplibreMap) {
+                maplibreMap.resize();
+                mobileMode = window.innerWidth < 768;
+                maplibreMap.setPitch(mobileMode ? 45 : 60);
+            }
+        });
+
+        function setupFlightControls() {
+            // Terrain exaggeration slider
+            const terrainSlider = document.getElementById('terrain-exaggeration');
+            if (terrainSlider && !terrainSlider.dataset.bound) {
+                terrainSlider.dataset.bound = "true";
+                terrainSlider.addEventListener('input', (e) => {
+                    terrainExaggeration = parseFloat(e.target.value);
+                    if (maplibreMap) {
+                        maplibreMap.setTerrain({ 'source': 'terrain', 'exaggeration': terrainExaggeration });
+                    }
+                });
+            }
+
+            // Mobile mode toggle
+            const mobileToggle = document.getElementById('mobile-mode');
+            if (mobileToggle && !mobileToggle.dataset.bound) {
+                mobileToggle.dataset.bound = "true";
+                mobileToggle.addEventListener('change', (e) => {
+                    mobileMode = e.target.checked;
+                    if (maplibreMap) {
+                        maplibreMap.setPitch(mobileMode ? 45 : 60);
+                    }
+                });
+            }
+        }
+
+        function renderFlightPath() {
+            if (!maplibreMap || !maplibreMap.getSource('flight-path')) return;
+
+            // Update path source
+            const latsLngs = currentRideData.uiData.latlngs.map(l => [l[1], l[0]]);
+            maplibreMap.getSource('flight-path').setData({
+                type: 'Feature',
+                geometry: {
+                    type: 'LineString',
+                    coordinates: latsLngs
+                }
+            });
+
+            // Update marker position based on current index
+            if (flightMarker && currentRideData.uiData.latlngs[Math.floor(flightIndex)]) {
+                const idx = Math.floor(flightIndex);
+                const lngLat = [currentRideData.uiData.latlngs[idx][1], currentRideData.uiData.latlngs[idx][0]];
+                flightMarker.setLngLat(lngLat);
+            }
+        }
+
+        function getHeartRateColor(hr, maxHr) {
+            const ratio = hr / maxHr || 0.5;
+            if (ratio < 0.6) return getThemeColor('--success', '#00E5A0'); // Zone 2 - green
+            if (ratio < 0.8) return getThemeColor('--primary', '#FC4C02'); // Zone 3 - orange
+            return getThemeColor('--danger', '#FF5A5F'); // Zone 4+ - red
+        }
+
+        function getElevationColor(elevation, maxElevation) {
+            const ratio = elevation / (maxElevation || 1000);
+            if (ratio < 0.3) return 'rgba(34, 197, 94, 0.8)'; // Green
+            if (ratio < 0.7) return getThemeColor('--primary', '#FC4C02'); // Orange
+            return 'rgba(239, 68, 68, 0.8)'; // Red
+        }
+
+        function computeLookAheadBearing(latlngs, index, windowSize = 5) {
+            if (index >= latlngs.length - 1) return lastBearing || 0;
+
+            // Get current and look-ahead points
+            const start = latlngs[index];
+            const end = latlngs[Math.min(index + windowSize, latlngs.length - 1)];
+
+            // Calculate bearing
+            const lat1 = start[0] * Math.PI / 180;
+            const lat2 = end[0] * Math.PI / 180;
+            const lonDiff = (end[1] - start[1]) * Math.PI / 180;
+
+            const x = Math.sin(lonDiff) * Math.cos(lat2);
+            const y = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(lonDiff);
+            let bearing = Math.atan2(x, y) * 180 / Math.PI;
+            bearing = (bearing + 360) % 360;
+
+            // Apply EMA smoothing with 360° wrap
+            if (lastBearing !== undefined) {
+                let diff = bearing - lastBearing;
+                // Normalize to -180..180
+                diff = ((diff + 180) % 360) - 180;
+                emaBearing = lastBearing + emaAlpha * diff;
+                // Keep within 0-360
+                emaBearing = ((emaBearing % 360) + 360) % 360;
+            } else {
+                emaBearing = bearing;
+            }
+            lastBearing = emaBearing;
+
+            return emaBearing;
+        }
+
+        function startPlayback() {
+            isFlightPlaying = true;
+            flightIndex = 0;
+            lastBearing = 0;
+            const btn = document.getElementById('flight-play-btn');
+            if (btn) btn.innerHTML = '⏸ Pauze';
+            animateFlight();
+        }
+
+        function toggleFlightPlay() {
+            isFlightPlaying = !isFlightPlaying;
+            const btn = document.getElementById('flight-play-btn');
+            if (btn) {
+                btn.innerHTML = isFlightPlaying ? '⏸ Pauze' : '▶ Speel';
+            }
+            if (isFlightPlaying) {
+                animateFlight();
+            } else {
+                // When pausing, ensure the marker stays at current position
+                if (flightMarker && currentRideData && currentRideData.uiData && currentRideData.uiData.latlngs) {
+                    const latlngs = currentRideData.uiData.latlngs;
+                    const idx = Math.min(Math.floor(flightIndex), latlngs.length - 1);
+                    if (latlngs[idx]) {
+                        flightMarker.setLngLat([latlngs[idx][1], latlngs[idx][0]]);
+                    }
+                }
+            }
+        }
+
+        function flyToPrevPoint() {
+            if (flightIndex > 0) {
+                flightIndex = Math.max(0, Math.floor(flightIndex) - 1);
+                flyToIndex(flightIndex);
+            }
+        }
+
+        function flyToNextPoint() {
+            if (flightIndex < currentRideData.uiData.latlngs.length - 1) {
+                flightIndex = Math.min(currentRideData.uiData.latlngs.length - 1, Math.floor(flightIndex) + 1);
+                flyToIndex(flightIndex);
+            }
+        }
+
+        function flyToIndex(index) {
+            flightIndex = index;
+            if (currentRideData.uiData.latlngs[index]) {
+                const lngLat = [currentRideData.uiData.latlngs[index][1], currentRideData.uiData.latlngs[index][0]];
+                if (flightMarker) flightMarker.setLngLat(lngLat);
+
+                // Smooth flyTo
+                maplibreMap.flyTo({
+                    center: lngLat,
+                    zoom: 16,
+                    pitch: mobileMode ? 45 : 60,
+                    bearing: computeLookAheadBearing(currentRideData.uiData.latlngs, index),
+                    duration: 1000
+                });
+                updateFlightHUD(index);
+            }
+        }
+
+        function setFlightSpeed(speed) {
+            flightSpeedSetting = parseFloat(speed);
+        }
+
+        function animateFlight() {
+            if (!isFlightPlaying || !currentRideData || !currentRideData.uiData || !maplibreMap) {
+                isFlightPlaying = false;
+                const btn = document.getElementById('flight-play-btn');
+                if (btn) btn.innerHTML = '▶ Speel';
+                return;
+            }
+
+            const latlngs = currentRideData.uiData.latlngs;
+            const totalPoints = latlngs.length;
+
+            // Move index based on speed
+            flightIndex += 0.5 * flightSpeedSetting;
+
+            // Loop or stop at end
+            if (flightIndex >= totalPoints - 1) {
+                flightIndex = 0;
+            }
+
+            const currentIdx = Math.floor(flightIndex);
+            if (currentIdx >= 0 && currentIdx < totalPoints) {
+                const lngLat = [latlngs[currentIdx][1], latlngs[currentIdx][0]];
+
+                // Update marker
+                if (flightMarker) {
+                    flightMarker.setLngLat(lngLat);
+                }
+
+                // Update camera position & bearing
+                const bearing = computeLookAheadBearing(latlngs, currentIdx);
+                maplibreMap.jumpTo({
+                    center: lngLat,
+                    bearing: bearing
+                });
+
+                // Update HUD
+                updateFlightHUD(currentIdx);
+
+                // Continue animation
+                if (isFlightPlaying) {
+                    requestAnimationFrame(animateFlight);
+                }
+            }
+        }
+
+        function updateFlightHUD(index) {
+            const ride = currentRideData;
+            if (!ride || !ride.uiData) return;
+
+            const latlngs = ride.uiData.latlngs;
+            const speeds = ride.uiData.speeds;
+            const elevations = ride.uiData.elevations;
+            const hrData = ride.summary.hrZones || { avgHr: 0, maxHr: 190 };
+            const maxHr = hrData.maxHr || 190;
+
+            if (index >= 0 && index < latlngs.length) {
+                // Speed
+                const speedEl = document.getElementById('flight-speed');
+                if (speedEl && speeds[index] !== undefined) {
+                    speedEl.innerText = speeds[index].toFixed(1);
+                }
+
+                // Heart rate
+                const hrEl = document.getElementById('flight-hr');
+                if (hrEl && ride.uiData.hr && ride.uiData.hr[index] !== undefined) {
+                    const currentHr = ride.uiData.hr[index];
+                    hrEl.innerText = currentHr;
+                    // Update color based on zone
+                    const ratio = currentHr / maxHr;
+                    if (ratio < 0.6) hrEl.style.color = 'var(--success)';
+                    else if (ratio < 0.8) hrEl.style.color = 'var(--primary)';
+                    else hrEl.style.color = 'var(--danger)';
+                }
+
+                // Elevation
+                const elevEl = document.getElementById('flight-elev');
+                if (elevEl && elevations[index] !== undefined) {
+                    elevEl.innerText = Math.round(elevations[index]);
+                }
+
+                // Update path color based on heart rate zone
+                updatePathColor(index, ride.uiData.hr && ride.uiData.hr[index] ? ride.uiData.hr[index] : 0, maxHr);
+            }
+        }
+
+        function updatePathColor(index, hr, maxHr) {
+            if (maplibreMap && maplibreMap.getLayer('flight-path')) {
+                const ratio = hr / (maxHr || 190);
+                let color;
+                if (ratio < 0.6) color = 'rgba(34, 197, 94, 0.9)';
+                else if (ratio < 0.8) color = 'rgba(252, 76, 2, 0.9)';
+                else color = 'rgba(239, 68, 68, 0.9)';
+
+                maplibreMap.setPaintProperty('flight-path', 'line-color', color);
+            }
+        }
+
+        // Initialize when a ride is opened
+        window.setup3DFlight = function () {
+            if (currentRideData && !maplibreMap) {
+                toggle3DFlightMode();
+            }
+        };
     </script>
 </body>
 
