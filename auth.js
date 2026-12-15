@@ -98,7 +98,27 @@ window.supabaseAuth = {
             .single();
 
         if (error) throw error;
-        return new Blob([new Uint8Array(data.file_data)], { type: 'application/xml' });
+        const fd = data.file_data;
+        if (fd == null) throw new Error('Geen bestandsdata voor deze activiteit');
+        let part;
+        if (typeof fd === 'string') {
+            // bytea komt als hex-string ("\\x3c3f...") terug, tekstkolom als gewone tekst
+            if (/^\\x[0-9a-fA-F]*$/.test(fd)) {
+                const hex = fd.slice(2);
+                const bytes = new Uint8Array(hex.length / 2);
+                for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+                part = bytes;
+            } else {
+                part = fd;
+            }
+        } else if (Array.isArray(fd)) {
+            part = new Uint8Array(fd);
+        } else if (fd && Array.isArray(fd.data)) {
+            part = new Uint8Array(fd.data);
+        } else {
+            part = String(fd);
+        }
+        return new Blob([part], { type: 'application/xml' });
     },
 
     async saveActivity({ fileBlob, fileName, summary }) {
@@ -176,7 +196,7 @@ window.supabaseAuth = {
         }));
         const { error } = await supabaseClient
             .from('user_municipalities')
-            .upsert(records, { onConflict: 'user_id, municipality_name', ignoreDuplicates: true });
+            .upsert(records, { onConflict: 'user_id,municipality_name', ignoreDuplicates: true });
         if (error) console.error("Fout bij opslaan gemeentes:", error);
     },
 
@@ -255,7 +275,14 @@ function showError(msg) {
 
 function handleLoginSuccess(user) {
     currentUser = user;
-    loginScreen.style.display = 'none';
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduceMotion && getComputedStyle(loginScreen).display !== 'none') {
+        // Login vervaagt zacht weg terwijl de app er al doorheen komt
+        loginScreen.classList.add('leaving');
+        setTimeout(() => { loginScreen.style.display = 'none'; loginScreen.classList.remove('leaving'); }, 540);
+    } else {
+        loginScreen.style.display = 'none';
+    }
     appContainer.classList.remove('hidden');
     if(window.updateDashboard) window.updateDashboard();
     if(window.switchTab) window.switchTab('dashboard');

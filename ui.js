@@ -35,6 +35,14 @@ function debounce(fn, wait) {
 const isRide = a => !!(a && a.summary && a.summary.type === 'ride');
 const isRun = a => !!(a && a.summary && a.summary.type === 'run');
 
+// Recap: keuze tussen fietsen en hardlopen
+let recapSport = (() => { try { return localStorage.getItem('recap_sport') === 'run' ? 'run' : 'ride'; } catch (e) { return 'ride'; } })();
+window.setRecapSport = function(sport) {
+    recapSport = sport === 'run' ? 'run' : 'ride';
+    try { localStorage.setItem('recap_sport', recapSport); } catch (e) { /* negeren */ }
+    updateRecapView();
+};
+
 // Initieel theme datum (wordt na DOMContentLoaded in de main handler bijgewerkt)
 let currentCalDate = new Date();
 
@@ -167,6 +175,42 @@ function calculateTrendLine(data) {
     return data.map((_, i) => slope * i + intercept);
 }
 
+// ======================================================================
+// CHART.JS: vloeiende standaardanimaties + links-naar-rechts onthulling
+// ======================================================================
+(function setupChartMotion() {
+    if (typeof Chart === 'undefined') return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    Chart.defaults.animation = Object.assign({}, Chart.defaults.animation, { duration: reduce ? 0 : 1100, easing: 'easeOutQuart' });
+    Chart.defaults.transitions.active.animation.duration = 250;
+    if (reduce) return;
+
+    const REVEAL_MS = 1100;
+    Chart.register({
+        id: 'sweepReveal',
+        afterInit(chart) { chart.$revealStart = performance.now(); },
+        beforeDatasetsDraw(chart) {
+            if (!['line', 'bar'].includes(chart.config.type) || !chart.$revealStart) return;
+            const t = (performance.now() - chart.$revealStart) / REVEAL_MS;
+            if (t >= 1) { chart.$revealStart = null; return; }
+            const p = 1 - Math.pow(1 - t, 3); // easeOutCubic
+            const a = chart.chartArea;
+            const ctx = chart.ctx;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(a.left - 12, a.top - 12, (a.width + 24) * p, a.height + 24);
+            ctx.clip();
+            chart.$revealClipped = true;
+            if (!chart.$revealRaf) {
+                chart.$revealRaf = requestAnimationFrame(() => { chart.$revealRaf = 0; if (chart.ctx) chart.draw(); });
+            }
+        },
+        afterDatasetsDraw(chart) {
+            if (chart.$revealClipped) { chart.ctx.restore(); chart.$revealClipped = false; }
+        }
+    });
+})();
+
 // Safe chart destroy helper - voorkomt errors bij hercreëren
 function safeDestroyChart(chartKey) {
     if (activeCharts[chartKey]) {
@@ -180,9 +224,33 @@ window.switchTab = function(tabName) {
     const activeBtn = document.querySelector(`.nav-btn[data-target="${tabName}"]`);
     if(activeBtn) activeBtn.classList.add('active');
 
-    document.querySelectorAll('.view-section').forEach(v => v.classList.add('hidden'));
     const target = document.getElementById(`view-${tabName}`);
-    if(target) target.classList.remove('hidden');
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const allViews = Array.from(document.querySelectorAll('.view-section'));
+    const outgoing = allViews.find(v => v !== target && !v.classList.contains('hidden') && !v.classList.contains('view-leaving'));
+    allViews.forEach(v => {
+        if (v === target || v === outgoing) return;
+        clearTimeout(v._leaveTimer);
+        v.classList.remove('view-leaving');
+        v.classList.add('hidden');
+    });
+    if (target) {
+        clearTimeout(target._leaveTimer);
+        target.classList.remove('view-leaving');
+        target.classList.remove('hidden');
+    }
+    if (outgoing) {
+        if (reduceMotion || !target) {
+            outgoing.classList.add('hidden');
+        } else {
+            // Vorig scherm vervaagt weg terwijl het nieuwe binnenkomt (crossfade)
+            outgoing.classList.add('view-leaving');
+            outgoing._leaveTimer = setTimeout(() => {
+                outgoing.classList.add('hidden');
+                outgoing.classList.remove('view-leaving');
+            }, 210);
+        }
+    }
 
     if (tabName === 'analysis') {
         const sumDash = document.getElementById('ride-summary-dashboard');
@@ -643,8 +711,7 @@ async function updateDashboard() {
     renderCalendar(currentCalDate.getMonth(), currentCalDate.getFullYear());
 
     renderActivityListBasedOnView();
-    renderYTDChart(allActivitiesCache);
-    renderMonthlyComparisonChart(allActivitiesCache);
+    window.renderDashboardCharts(allActivitiesCache);
 }
 
 async function updateRecapView() {
@@ -655,24 +722,33 @@ async function updateRecapView() {
     const selMonth = document.getElementById('recap-month-select').value;
     const selYear = document.getElementById('recap-year-select').value;
     const monthSelect = document.getElementById('recap-month-select');
+    const isRunRecap = recapSport === 'run';
+    document.querySelectorAll('.recap-sport-btn').forEach(b => b.classList.toggle('active', b.dataset.sport === recapSport));
+    const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.innerText = t; };
+    setTxt('recap-count-label', isRunRecap ? 'Runs' : 'Ritten');
+    setTxt('recap-longest-label', isRunRecap ? 'Langste Run:' : 'Langste Rit:');
+    setTxt('recap-highest-label', isRunRecap ? 'Meeste Hoogtemeters:' : 'Hoogste Rit:');
+    setTxt('recap-fastest-label', isRunRecap ? 'Snelste Tempo:' : 'Snelste Rit:');
+    setTxt('recap-top-title', isRunRecap ? 'Top 5 Runs (Geselecteerde Periode)' : 'Top 5 Ritten (Geselecteerde Periode)');
 
     if (selYear === 'all') { monthSelect.disabled = true; monthSelect.style.opacity = '0.5'; }
     else { monthSelect.disabled = false; monthSelect.style.opacity = '1'; }
 
     const filtered = allActivitiesCache.filter(act => {
-        if (!isRide(act)) return false;
+        if (isRunRecap ? !isRun(act) : !isRide(act)) return false;
         const d = new Date(act.summary.rideDate);
         const yearMatch = selYear === 'all' || d.getFullYear() === parseInt(selYear);
         const monthMatch = (selYear === 'all' || selMonth === 'all') ? true : d.getMonth() === parseInt(selMonth);
         return yearMatch && monthMatch;
     });
 
-    let d=0, e=0, s=0, maxDist = 0, maxElev = 0, maxSpeed = 0;
+    let d=0, e=0, s=0, maxDist = 0, maxElev = 0, maxSpeed = 0, totalSec = 0;
     filtered.forEach(act => {
         const dist = parseFloat(act.summary.distanceKm) || 0;
         const elev = parseFloat(act.summary.elevationGain) || 0;
         const spd = parseFloat(act.summary.avgSpeed) || 0;
         d += dist; e += elev; s += spd;
+        totalSec += parseFloat(act.summary.durationSec) || 0;
         if(dist > maxDist) maxDist = dist;
         if(elev > maxElev) maxElev = elev;
         if(spd > maxSpeed) maxSpeed = spd;
@@ -689,10 +765,16 @@ async function updateRecapView() {
     document.getElementById('recap-count').innerText = filtered.length;
     document.getElementById('recap-longest').innerText = maxDist.toFixed(1) + ' km';
     document.getElementById('recap-highest').innerText = maxElev.toFixed(0) + ' m';
-    document.getElementById('recap-fastest').innerText = maxSpeed.toFixed(1) + ' km/u';
+    document.getElementById('recap-fastest').innerText = isRunRecap
+        ? (maxSpeed > 0 ? window.fmtPaceMin(60 / maxSpeed) + ' /km' : '–')
+        : maxSpeed.toFixed(1) + ' km/u';
+    const totH = Math.floor(totalSec / 3600), totM = Math.floor((totalSec % 3600) / 60);
+    setTxt('recap-time', totalSec > 0 ? `${totH}u ${totM.toString().padStart(2, '0')}m` : '–');
 
-    const goalKey = selYear === 'all' ? 'goal_all' : (selMonth === 'all' ? `goal_${selYear}` : `goal_${selYear}_${selMonth}`);
-    const defaultGoal = selYear === 'all' ? 10000 : (selMonth === 'all' ? 5000 : 400);
+    const goalKey = (isRunRecap ? 'run_' : '') + (selYear === 'all' ? 'goal_all' : (selMonth === 'all' ? `goal_${selYear}` : `goal_${selYear}_${selMonth}`));
+    const defaultGoal = isRunRecap
+        ? (selYear === 'all' ? 1000 : (selMonth === 'all' ? 500 : 40))
+        : (selYear === 'all' ? 10000 : (selMonth === 'all' ? 5000 : 400));
     const targetKm = parseFloat(localStorage.getItem(goalKey) || defaultGoal);
     document.getElementById('recap-goal-val').innerText = targetKm;
     document.getElementById('recap-goal-label').innerText = selYear === 'all' ? "Totaaldoel" : (selMonth === 'all' ? "Jaardoel" : "Maanddoel");
@@ -708,7 +790,7 @@ async function updateRecapView() {
     const sorted = [...filtered].sort((a,b) => b.summary.distanceKm - a.summary.distanceKm).slice(0, 5);
     
     if (sorted.length === 0) {
-        list.innerHTML = '<p class="empty-state">Geen ritten gevonden in deze periode.</p>';
+        list.innerHTML = `<p class="empty-state">${isRunRecap ? 'Geen runs' : 'Geen ritten'} gevonden in deze periode.</p>`;
         return;
     }
     
@@ -725,7 +807,7 @@ async function updateRecapView() {
             </div>
             <div style="text-align:right;">
                 <span style="display:block; font-weight:600; color:var(--text-main);">${parseFloat(act.summary.distanceKm).toFixed(1)} km</span>
-                <span class="sub-text">${act.summary.elevationGain}m</span>
+                <span class="sub-text">${isRunRecap ? window.fmtSpeed(act.summary.avgSpeed, 'run') : act.summary.elevationGain + 'm'}</span>
             </div>
         `;
         div.addEventListener('click', () => {
@@ -979,101 +1061,6 @@ function animateValue(id, start, end, duration, suffix = "") {
     window.requestAnimationFrame(step);
 }
 
-window.renderYTDChart = function(activities) {
-    const ctx = document.getElementById('ytdProgressChart');
-    if(!ctx) return;
-    if (activeCharts['ytdChart']) activeCharts['ytdChart'].destroy();
-
-    const currentYear = new Date().getFullYear();
-    const yearlyData = {};
-
-    activities.forEach(act => {
-        if (!isRide(act)) return;
-        const year = new Date(act.summary.rideDate).getFullYear();
-        if (!yearlyData[year]) yearlyData[year] = new Array(12).fill(0);
-    });
-    if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
-
-    activities.forEach(act => {
-        if (!isRide(act)) return;
-        const d = new Date(act.summary.rideDate);
-        yearlyData[d.getFullYear()][d.getMonth()] += parseFloat(act.summary.distanceKm) || 0;
-    });
-
-    Object.keys(yearlyData).forEach(year => {
-        for (let i = 1; i < 12; i++) { yearlyData[year][i] += yearlyData[year][i - 1]; }
-    });
-
-    const currentMonth = new Date().getMonth();
-    for (let i = currentMonth + 1; i < 12; i++) { yearlyData[currentYear][i] = null; }
-
-    const sortedYears = Object.keys(yearlyData).sort((a, b) => b - a);
-    const pastColors = ['#888888', '#00acc1', '#10B981', '#F59E0B', '#EF4444'];
-
-    const datasets = sortedYears.map((year, index) => {
-        const isCurrent = parseInt(year) === currentYear;
-        const color = isCurrent ? '#FC5200' : (pastColors[index - 1] || '#555555');
-        return {
-            label: `Jaar ${year}`, data: yearlyData[year], borderColor: color,
-            backgroundColor: isCurrent ? 'rgba(252, 82, 0, 0.1)' : 'transparent',
-            borderWidth: isCurrent ? 3 : 2, borderDash: isCurrent ? [] : [5, 5], fill: isCurrent, tension: 0.3, pointRadius: isCurrent ? 4 : 0, order: isCurrent ? 0 : 1 
-        };
-    });
-
-        try {
-        activeCharts['ytdChart'] = new Chart(ctx.getContext('2d'), {
-            type: 'line', data: { labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'], datasets: datasets },
-            options: { responsive: true, maintainAspectRatio: false }
-        });
-    } catch (e) {
-        console.error("Fout bij aanmaken YTD chart:", e);
-    });
-};
-
-window.renderMonthlyComparisonChart = function(activities) {
-    const ctx = document.getElementById('monthlyComparisonChart');
-    if(!ctx) return;
-    if (activeCharts['monthlyCompChart']) activeCharts['monthlyCompChart'].destroy();
-
-    const currentYear = new Date().getFullYear();
-    const yearlyData = {};
-
-    activities.forEach(act => {
-        if (!isRide(act)) return;
-        const y = new Date(act.summary.rideDate).getFullYear();
-        if (!yearlyData[y]) yearlyData[y] = new Array(12).fill(0);
-    });
-    if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
-
-    activities.forEach(act => {
-        if (!isRide(act)) return;
-        const d = new Date(act.summary.rideDate);
-        yearlyData[d.getFullYear()][d.getMonth()] += parseFloat(act.summary.distanceKm) || 0;
-    });
-
-    const sortedYears = Object.keys(yearlyData).sort((a, b) => b - a); 
-    const pastColors = ['#888888', '#00acc1', '#10B981', '#F59E0B', '#EF4444'];
-
-    const datasets = sortedYears.map((year, index) => {
-        const isCurrent = parseInt(year) === currentYear;
-        const color = isCurrent ? '#FC5200' : (pastColors[index - 1] || '#555555');
-        return {
-            label: `Jaar ${year}`, data: yearlyData[year], borderColor: color,
-            backgroundColor: isCurrent ? 'rgba(252, 82, 0, 0.1)' : 'transparent',
-            borderWidth: isCurrent ? 3 : 2, borderDash: isCurrent ? [] : [5, 5], fill: isCurrent, tension: 0.4, pointRadius: isCurrent ? 4 : 0, order: isCurrent ? 0 : 1
-        };
-    });
-
-        try {
-        activeCharts['monthlyCompChart'] = new Chart(ctx.getContext('2d'), {
-            type: 'line', data: { labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'], datasets: datasets },
-            options: { responsive: true, maintainAspectRatio: false }
-        });
-    } catch (e) {
-        console.error("Fout bij aanmaken maandelijkse chart:", e);
-    });
-};
-
 function renderRecapChart(activities, monthMode, year) {
     const ctx = document.getElementById('recapComparisonChart').getContext('2d');
     if (activeCharts['recap']) activeCharts['recap'].destroy();
@@ -1155,7 +1142,7 @@ function renderRecapChart(activities, monthMode, year) {
         });
     } catch (e) {
         console.error("Fout bij aanmaken recap chart:", e);
-    });
+    }
 }
 
 function renderDistributionChart(activities) {
@@ -1166,16 +1153,18 @@ function renderDistributionChart(activities) {
 
     activities.forEach(act => {
         const d = parseFloat(act.summary.distanceKm);
-        if (d < 30) short++;
-        else if (d < 60) medium++;
-        else if (d < 100) long++;
+        if (d < (recapSport === 'run' ? 5 : 30)) short++;
+        else if (d < (recapSport === 'run' ? 10 : 60)) medium++;
+        else if (d < (recapSport === 'run' ? 21.1 : 100)) long++;
         else epic++;
     });
 
     activeCharts['distrib'] = new Chart(ctx, {
         type: 'doughnut',
         data: {
-            labels: ['Kort (<30km)', 'Middel (30-60km)', 'Lang (60-100km)', 'Epic (>100km)'],
+            labels: recapSport === 'run'
+                ? ['Kort (<5km)', 'Middel (5-10km)', 'Lang (10-21km)', 'Halve+ (>21km)']
+                : ['Kort (<30km)', 'Middel (30-60km)', 'Lang (60-100km)', 'Epic (>100km)'],
             datasets: [{
                 data: [short, medium, long, epic],
                 backgroundColor: ['#10B981', '#3B82F6', '#F59E0B', '#EF4444'],
@@ -1354,6 +1343,10 @@ window.deleteSelectedRides = async function() {
 window.triggerUpload = () => document.getElementById('gpxInput').click();
 
 window.changeTheme = function(themeName) {
+    const root = document.documentElement;
+    root.classList.add('theme-fade');
+    clearTimeout(window._themeFadeTimer);
+    window._themeFadeTimer = setTimeout(() => root.classList.remove('theme-fade'), 600);
     document.documentElement.setAttribute('data-theme', themeName);
     localStorage.setItem('theme', themeName);
     
@@ -1436,6 +1429,7 @@ window.setWorldMode = function(mode) {
 function updateWorldStats(mode, count = 0, total = 0) {
     const textEl = document.getElementById('world-stats-text');
     const fillEl = document.getElementById('world-progress-fill');
+    if (!textEl || !fillEl) return;
 
     if (mode === 'muni') {
         const p = total > 0 ? (count / total * 100).toFixed(1) : 0;
@@ -1594,19 +1588,24 @@ function calculateSufferScores() {
 }
 
 window.updatePremiumRideHeader = function(act) {
+    const headerEl = document.getElementById('premium-ride-header');
+    if (!headerEl) return;
     if (!act || act.summary.type === 'route') {
-        document.getElementById('premium-ride-header').classList.add('hidden');
+        headerEl.classList.add('hidden');
         return;
     }
 
-    document.getElementById('premium-ride-header').classList.remove('hidden');
-    document.getElementById('premium-ride-name').innerText = act.fileName;
+    headerEl.classList.remove('hidden');
+    const nameEl = document.getElementById('premium-ride-name');
+    if (nameEl) nameEl.innerText = act.fileName;
 
     const d = new Date(act.summary.rideDate);
     const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute:'2-digit' };
-    document.getElementById('premium-ride-date').innerText = d.toLocaleDateString('nl-NL', options);
+    const dateEl = document.getElementById('premium-ride-date');
+    if (dateEl) dateEl.innerText = d.toLocaleDateString('nl-NL', options);
 
     const badgesContainer = document.getElementById('premium-badges');
+    if (!badgesContainer) return;
     badgesContainer.innerHTML = '';
 
     if (!allActivitiesCache) return;
@@ -1709,180 +1708,188 @@ window.populateRideSummary = function(act) {
     }
 };
 
-window.switchCompareChart = function(type) {
-    document.getElementById('btn-chart-ytd').classList.toggle('active', type === 'ytd');
-    document.getElementById('btn-chart-month').classList.toggle('active', type === 'month');
-    const btnHours = document.getElementById('btn-chart-hours');
-    if (btnHours) btnHours.classList.toggle('active', type === 'hours');
+// ======================================================================
+// DASHBOARD-GRAFIEKEN: afstand (YTD + per maand) en uren, fietsen + hardlopen
+// ======================================================================
+let dashSport = 'all'; // 'all' | 'ride' | 'run'
+const DASH_MONTHS = ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'];
+const DASH_PAST_COLORS = ['#888888', '#00acc1', '#F59E0B', '#8B5CF6', '#EF4444'];
+const DASH_COLORS = { all: '#10B981', ride: '#FC5200', run: '#3B82F6' };
+const DASH_NAMES = { all: 'Totaal', ride: 'Fietsen', run: 'Hardlopen' };
 
-    document.getElementById('wrapper-ytd').classList.add('hidden');
-    document.getElementById('wrapper-month').classList.add('hidden');
-    const wrapHours = document.getElementById('wrapper-hours');
-    if (wrapHours) wrapHours.classList.add('hidden');
-
-    if (type === 'ytd') {
-        document.getElementById('wrapper-ytd').classList.remove('hidden');
-    } else if (type === 'month') {
-        document.getElementById('wrapper-month').classList.remove('hidden');
-    } else if (type === 'hours') {
-        if (wrapHours) wrapHours.classList.remove('hidden');
-        if (allActivitiesCache) renderMonthlyHoursChart(allActivitiesCache);
-    }
-};
-
-function renderMonthlyComparisonChart(activities) {
-    const ctx = document.getElementById('monthlyComparisonChart').getContext('2d');
-    if (activeCharts['monthlyCompChart']) activeCharts['monthlyCompChart'].destroy();
-
-    const currentYear = new Date().getFullYear();
-    const yearlyData = {};
-
-    activities.forEach(act => {
-        if (!isRide(act)) return;
-        const y = new Date(act.summary.rideDate).getFullYear();
-        if (!yearlyData[y]) yearlyData[y] = new Array(12).fill(0);
-    });
-
-    if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
-
-    activities.forEach(act => {
-        if (!isRide(act)) return;
-        const d = new Date(act.summary.rideDate);
-        yearlyData[d.getFullYear()][d.getMonth()] += parseFloat(act.summary.distanceKm) || 0;
-    });
-
-    const sortedYears = Object.keys(yearlyData).sort((a, b) => b - a); 
-    const pastColors = ['#888888', '#00acc1', '#10B981', '#F59E0B', '#EF4444'];
-
-    const datasets = sortedYears.map((year, index) => {
-        const isCurrent = parseInt(year) === currentYear;
-        const color = isCurrent ? '#FC5200' : (pastColors[index - 1] || '#555555');
-
-        return {
-            label: `Jaar ${year}`,
-            data: yearlyData[year],
-            borderColor: color,
-            backgroundColor: isCurrent ? 'rgba(252, 82, 0, 0.1)' : 'transparent',
-            borderWidth: isCurrent ? 3 : 2,
-            borderDash: isCurrent ? [] : [5, 5], 
-            fill: isCurrent, 
-            tension: 0.4,
-            pointRadius: isCurrent ? 4 : 0,
-            pointBackgroundColor: color,
-            order: isCurrent ? 0 : 1
-        };
-    });
-
-    const isDark = document.body.classList.contains('dark-mode');
-    const chartTextColor = isDark ? '#f0f0f0' : '#333333';
-    const chartTextMuted = isDark ? '#aaaaaa' : '#666666';
-    const chartGridColor = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
-
-    activeCharts['monthlyCompChart'] = new Chart(ctx, {
-        type: 'line', 
-        data: {
-            labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'],
-            datasets: datasets
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: { position: 'top', labels: { color: chartTextColor, usePointStyle: true, padding: 20 } },
-                tooltip: { mode: 'index', intersect: false, backgroundColor: 'rgba(0, 0, 0, 0.8)', titleColor: '#fff', bodyColor: '#fff' }
-            },
-            scales: {
-                x: { grid: { display: false }, ticks: { color: chartTextMuted } },
-                y: { grid: { color: chartGridColor }, ticks: { color: chartTextMuted } }
-            }
-        }
-    });
+function dashSportOf(a) {
+    if (!a || !a.summary || a.summary.type === 'route') return null;
+    return a.summary.type === 'run' ? 'run' : 'ride';
 }
 
-window.renderMonthlyHoursChart = function(activities) {
-    const canvas = document.getElementById('monthlyHoursChart');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    safeDestroyChart('monthlyHoursChart');
+function dashRgba(hex, alpha) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+// Bouwt { jaar: { ride: [12], run: [12] } } voor km of uren
+function dashCollect(activities, metric) {
+    const data = {};
+    const currentYear = new Date().getFullYear();
+    (activities || []).forEach(a => {
+        const sport = dashSportOf(a);
+        if (!sport) return;
+        const d = new Date(a.summary.rideDate);
+        if (isNaN(d)) return;
+        const y = d.getFullYear();
+        if (!data[y]) data[y] = { ride: new Array(12).fill(0), run: new Array(12).fill(0) };
+        const v = metric === 'hours'
+            ? (parseFloat(a.summary.durationSec) || 0) / 3600
+            : (parseFloat(a.summary.distanceKm) || 0);
+        data[y][sport][d.getMonth()] += v;
+    });
+    if (!data[currentYear]) data[currentYear] = { ride: new Array(12).fill(0), run: new Array(12).fill(0) };
+    return data;
+}
+
+function dashSeries(arr, cumulative, isCurrentYear) {
+    let out = arr.slice();
+    if (cumulative) for (let i = 1; i < 12; i++) out[i] += out[i - 1];
+    out = out.map(v => parseFloat(v.toFixed(1)));
+    if (isCurrentYear) {
+        const m = new Date().getMonth();
+        for (let i = m + 1; i < 12; i++) out[i] = null; // toekomst niet tekenen
+    }
+    return out;
+}
+
+function renderDashChart({ canvasId, key, activities, metric, cumulative, axisTitle, unit }) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || typeof Chart === 'undefined') return;
+    safeDestroyChart(key);
 
     const currentYear = new Date().getFullYear();
-    const yearlyData = {};
+    const perYear = dashCollect(activities, metric);
+    const years = Object.keys(perYear).sort((a, b) => b - a);
+    const datasets = [];
 
-    activities.forEach(act => {
-        if (!isRide(act) && !isRun(act)) return;
-        const d = new Date(act.summary.rideDate);
-        const y = d.getFullYear();
-        if (!yearlyData[y]) yearlyData[y] = new Array(12).fill(0);
-        // Uren = duur in seconden gedeeld door 3600
-        const hours = (parseFloat(act.summary.durationSec) || 0) / 3600;
-        yearlyData[y][d.getMonth()] += hours;
-    });
-
-    if (!yearlyData[currentYear]) yearlyData[currentYear] = new Array(12).fill(0);
-
-    const sortedYears = Object.keys(yearlyData).sort((a, b) => b - a);
-    const pastColors = ['#888888', '#00acc1', '#10B981', '#F59E0B', '#EF4444'];
-
-    const datasets = sortedYears.map((year, index) => {
+    years.forEach((year, index) => {
         const isCurrent = parseInt(year) === currentYear;
-        const color = isCurrent ? '#10B981' : (pastColors[index - 1] || '#555555');
+        const ride = dashSeries(perYear[year].ride, cumulative, isCurrent);
+        const run = dashSeries(perYear[year].run, cumulative, isCurrent);
+        const pastColor = DASH_PAST_COLORS[index - 1] || '#555555';
 
-        return {
-            label: `Uren ${year}`,
-            data: yearlyData[year].map(v => parseFloat(v.toFixed(1))),
-            borderColor: color,
-            backgroundColor: isCurrent ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
-            borderWidth: isCurrent ? 3 : 2,
-            borderDash: isCurrent ? [] : [5, 5],
-            fill: isCurrent,
-            tension: 0.4,
-            pointRadius: isCurrent ? 4 : 0,
-            pointBackgroundColor: color,
-            order: isCurrent ? 0 : 1
-        };
+        if (dashSport === 'all') {
+            const total = ride.map((v, i) => v === null ? null : parseFloat((v + run[i]).toFixed(1)));
+            datasets.push({
+                label: `${DASH_NAMES.all} ${year}`, data: total,
+                borderColor: isCurrent ? DASH_COLORS.all : pastColor,
+                backgroundColor: isCurrent ? dashRgba(DASH_COLORS.all, 0.1) : 'transparent',
+                borderWidth: isCurrent ? 3 : 2, borderDash: isCurrent ? [] : [5, 5],
+                fill: isCurrent, tension: 0.3, pointRadius: isCurrent ? 4 : 0,
+                order: isCurrent ? 0 : 3, breakdown: { ride, run }
+            });
+            if (isCurrent) {
+                ['ride', 'run'].forEach(sp => datasets.push({
+                    label: `${DASH_NAMES[sp]} ${year}`, data: sp === 'ride' ? ride : run,
+                    borderColor: DASH_COLORS[sp], backgroundColor: 'transparent',
+                    borderWidth: 2, tension: 0.3, pointRadius: 2, fill: false, order: 1
+                }));
+            }
+        } else {
+            datasets.push({
+                label: `${DASH_NAMES[dashSport]} ${year}`, data: dashSport === 'ride' ? ride : run,
+                borderColor: isCurrent ? DASH_COLORS[dashSport] : pastColor,
+                backgroundColor: isCurrent ? dashRgba(DASH_COLORS[dashSport], 0.1) : 'transparent',
+                borderWidth: isCurrent ? 3 : 2, borderDash: isCurrent ? [] : [5, 5],
+                fill: isCurrent, tension: 0.3, pointRadius: isCurrent ? 4 : 0,
+                order: isCurrent ? 0 : 1
+            });
+        }
     });
 
     const isDark = document.body.classList.contains('dark-mode');
-    const chartTextColor = isDark ? '#f0f0f0' : '#333333';
-    const chartTextMuted = isDark ? '#aaaaaa' : '#666666';
-    const chartGridColor = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+    const textColor = isDark ? '#f0f0f0' : '#333333';
+    const mutedColor = isDark ? '#aaaaaa' : '#666666';
+    const gridColor = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
 
     try {
-        activeCharts['monthlyHoursChart'] = new Chart(ctx, {
+        activeCharts[key] = new Chart(canvas.getContext('2d'), {
             type: 'line',
-            data: {
-                labels: ['Jan', 'Feb', 'Mrt', 'Apr', 'Mei', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dec'],
-                datasets: datasets
-            },
+            data: { labels: DASH_MONTHS, datasets },
             options: {
-                responsive: true,
-                maintainAspectRatio: false,
+                responsive: true, maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
                 plugins: {
-                    legend: { position: 'top', labels: { color: chartTextColor, usePointStyle: true, padding: 20 } },
-                    tooltip: { 
-                        mode: 'index', 
-                        intersect: false, 
-                        backgroundColor: 'rgba(0, 0, 0, 0.8)', 
-                        titleColor: '#fff', 
-                        bodyColor: '#fff',
+                    legend: { position: 'top', labels: { color: textColor, usePointStyle: true, padding: 16 } },
+                    tooltip: {
                         callbacks: {
-                            label: c => `${c.dataset.label}: ${c.parsed.y} uur`
+                            label: c => c.parsed.y === null ? null : `${c.dataset.label}: ${c.parsed.y} ${unit}`,
+                            // Bij "Totaal" van eerdere jaren: toon erbij wat fietsen en hardlopen was
+                            afterLabel: c => {
+                                const b = c.dataset.breakdown;
+                                if (!b || b.ride[c.dataIndex] === null) return '';
+                                return `   Fietsen: ${b.ride[c.dataIndex]} ${unit}\n   Hardlopen: ${b.run[c.dataIndex]} ${unit}`;
+                            }
                         }
                     }
                 },
                 scales: {
-                    x: { grid: { display: false }, ticks: { color: chartTextMuted } },
-                    y: { 
-                        grid: { color: chartGridColor }, 
-                        ticks: { color: chartTextMuted },
-                        title: { display: true, text: 'Uren' }
-                    }
+                    x: { grid: { display: false }, ticks: { color: mutedColor } },
+                    y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: mutedColor },
+                         title: { display: true, text: axisTitle, color: mutedColor } }
                 }
             }
         });
     } catch (e) {
-        console.error("Fout bij aanmaken uren chart:", e);
+        console.error(`Fout bij aanmaken grafiek ${key}:`, e);
     }
+}
+
+window.renderYTDChart = function(activities) {
+    renderDashChart({ canvasId: 'ytdProgressChart', key: 'ytdChart', activities,
+        metric: 'km', cumulative: true, axisTitle: 'Km (cumulatief)', unit: 'km' });
+};
+window.renderMonthlyComparisonChart = function(activities) {
+    renderDashChart({ canvasId: 'monthlyComparisonChart', key: 'monthlyCompChart', activities,
+        metric: 'km', cumulative: false, axisTitle: 'Km per maand', unit: 'km' });
+};
+window.renderMonthlyHoursChart = function(activities) {
+    renderDashChart({ canvasId: 'monthlyHoursChart', key: 'monthlyHoursChart', activities,
+        metric: 'hours', cumulative: false, axisTitle: 'Uren per maand', unit: 'uur' });
+};
+
+window.renderYTDHoursChart = function(activities) {
+    renderDashChart({ canvasId: 'ytdHoursChart', key: 'ytdHoursChart', activities,
+        metric: 'hours', cumulative: true, axisTitle: 'Uren (cumulatief)', unit: 'uur' });
+};
+
+window.renderDashboardCharts = function(activities) {
+    window.renderYTDChart(activities);
+    window.renderMonthlyComparisonChart(activities);
+    window.renderMonthlyHoursChart(activities);
+    window.renderYTDHoursChart(activities);
+};
+
+window.setDashSport = function(sport) {
+    dashSport = sport;
+    ['all', 'ride', 'run'].forEach(sp => {
+        const b = document.getElementById('btn-dash-sport-' + sp);
+        if (b) b.classList.toggle('active', sp === sport);
+    });
+    if (allActivitiesCache) window.renderDashboardCharts(allActivitiesCache);
+};
+
+window.switchCompareChart = function(type) {
+    const views = {
+        ytd: { btn: 'btn-chart-ytd', wrap: 'wrapper-ytd', render: 'renderYTDChart' },
+        month: { btn: 'btn-chart-month', wrap: 'wrapper-month', render: 'renderMonthlyComparisonChart' },
+        hours: { btn: 'btn-chart-hours', wrap: 'wrapper-hours', render: 'renderMonthlyHoursChart' },
+        ytdhours: { btn: 'btn-chart-ytd-hours', wrap: 'wrapper-ytd-hours', render: 'renderYTDHoursChart' }
+    };
+    Object.entries(views).forEach(([k, v]) => {
+        const b = document.getElementById(v.btn);
+        if (b) b.classList.toggle('active', k === type);
+        const w = document.getElementById(v.wrap);
+        if (w) w.classList.toggle('hidden', k !== type);
+    });
+    const sel = views[type];
+    if (sel && allActivitiesCache) window[sel.render](allActivitiesCache);
 };
 
 window.loadRankings = async function(distArg) {

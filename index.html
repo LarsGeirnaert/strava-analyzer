@@ -184,10 +184,22 @@
                         <div class="chart-header">
                             <h3>Jaarlijkse Vergelijking</h3>
                             <div class="btn-group">
+                                <button id="btn-dash-sport-all" class="btn-tab active"
+                                    onclick="setDashSport('all')">Alles</button>
+                                <button id="btn-dash-sport-ride" class="btn-tab"
+                                    onclick="setDashSport('ride')">Fietsen</button>
+                                <button id="btn-dash-sport-run" class="btn-tab"
+                                    onclick="setDashSport('run')">Hardlopen</button>
+                            </div>
+                            <div class="btn-group">
                                 <button id="btn-chart-ytd" class="btn-tab active"
                                     onclick="switchCompareChart('ytd')">YTD Progressie</button>
-                                <button id="btn-chart-month" class="btn-tab" onclick="switchCompareChart('month')">Km per Maand</button>
-                                <button id="btn-chart-hours" class="btn-tab" onclick="switchCompareChart('hours')">Uren per Maand</button>
+                                <button id="btn-chart-month" class="btn-tab" onclick="switchCompareChart('month')">Km
+                                    per Maand</button>
+                                <button id="btn-chart-hours" class="btn-tab" onclick="switchCompareChart('hours')">Uren
+                                    per Maand</button>
+                                <button id="btn-chart-ytd-hours" class="btn-tab"
+                                    onclick="switchCompareChart('ytdhours')">YTD Uren</button>
                             </div>
                         </div>
                         <div id="wrapper-ytd" class="chart-wrapper">
@@ -198,6 +210,9 @@
                         </div>
                         <div id="wrapper-hours" class="chart-wrapper hidden">
                             <canvas id="monthlyHoursChart"></canvas>
+                        </div>
+                        <div id="wrapper-ytd-hours" class="chart-wrapper hidden">
+                            <canvas id="ytdHoursChart"></canvas>
                         </div>
                     </div>
 
@@ -392,24 +407,33 @@
                         </div>
                     </header>
 
+                    <div class="rank-sport-toggle">
+                        <button type="button" class="rank-sport-btn recap-sport-btn active" data-sport="ride"
+                            onclick="setRecapSport('ride')"><i data-lucide="bike"></i> Fietsen</button>
+                        <button type="button" class="rank-sport-btn recap-sport-btn" data-sport="run"
+                            onclick="setRecapSport('run')"><i data-lucide="footprints"></i> Hardlopen</button>
+                    </div>
+
                     <div class="recap-highlight-grid section-spacing">
                         <div class="dash-card highlight-card primary-bg">
                             <h4 id="recap-period-title">Overzicht</h4>
                             <h1 id="recap-dist" class="stat-value">0 km</h1>
                             <div class="highlight-stats">
                                 <span><span id="recap-elev" class="stat-value">0</span> m Hoogte</span>
-                                <span><span id="recap-count" class="stat-value">0</span> Ritten</span>
+                                <span><span id="recap-count" class="stat-value">0</span> <span
+                                        id="recap-count-label">Ritten</span></span>
+                                <span><span id="recap-time" class="stat-value">–</span> Tijd</span>
                             </div>
                         </div>
                         <div class="dash-card highlight-card">
                             <h4 class="margin-bottom">Hoogtepunten</h4>
                             <div class="stat-list">
-                                <div class="stat-row"><span class="sub-text">Langste Rit:</span> <strong
-                                        id="recap-longest" class="stat-value">0 km</strong></div>
-                                <div class="stat-row"><span class="sub-text">Hoogste Rit:</span> <strong
-                                        id="recap-highest" class="stat-value">0 m</strong></div>
-                                <div class="stat-row"><span class="sub-text">Snelste Rit:</span> <strong
-                                        id="recap-fastest" class="stat-value">0 km/u</strong></div>
+                                <div class="stat-row"><span id="recap-longest-label" class="sub-text">Langste
+                                        Rit:</span> <strong id="recap-longest" class="stat-value">0 km</strong></div>
+                                <div class="stat-row"><span id="recap-highest-label" class="sub-text">Hoogste
+                                        Rit:</span> <strong id="recap-highest" class="stat-value">0 m</strong></div>
+                                <div class="stat-row"><span id="recap-fastest-label" class="sub-text">Snelste
+                                        Rit:</span> <strong id="recap-fastest" class="stat-value">0 km/u</strong></div>
                             </div>
                         </div>
                         <div class="dash-card highlight-card">
@@ -438,7 +462,7 @@
                     </div>
 
                     <div class="section-spacing">
-                        <h3 class="margin-bottom">Top 5 Ritten (Geselecteerde Periode)</h3>
+                        <h3 id="recap-top-title" class="margin-bottom">Top 5 Ritten (Geselecteerde Periode)</h3>
                         <div id="recap-best-list" class="dashboard-list">
                             <div class="skeleton skeleton-list-item"></div>
                         </div>

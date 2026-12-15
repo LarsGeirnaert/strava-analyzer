@@ -973,11 +973,11 @@ label.btn-secondary, label.btn-primary { cursor: pointer; }
 /* ==========================================================================
    9. ANIMATIES (kort en rustig; JS-klassen blijven bestaan)
    ========================================================================== */
-@keyframes fadeInUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes popIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeInUp { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes popIn { from { opacity: 0; transform: translateY(14px) scale(0.96); } to { opacity: 1; transform: none; } }
 
-.animate-in { animation: fadeInUp 280ms ease both; }
-.pop-in, .animate-pop { animation: popIn 240ms ease both; }
+.animate-in { animation: fadeInUp 520ms var(--ease-out) backwards; }
+.pop-in, .animate-pop { animation: popIn 460ms var(--ease-spring) backwards; }
 
 .heatmap-glow { mix-blend-mode: screen; }
 .heatmap-value-line { mix-blend-mode: lighten; }
@@ -1215,6 +1215,148 @@ input[type=range]:focus { outline: none; }
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* ==========================================================================
+   10. BEWEGING: één vloeiend overgangssysteem voor de hele app
+   Alles gebruikt 'backwards' fill, zodat er na afloop geen transform blijft
+   hangen (hover, Leaflet en position:fixed blijven dus gewoon werken).
+   ========================================================================== */
+:root {
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+@keyframes viewIn { from { opacity: 0; transform: translateY(22px) scale(0.99); } to { opacity: 1; transform: none; } }
+@keyframes viewOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-10px) scale(0.99); } }
+@keyframes riseIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes fadeOnly { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slideInLeft { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+@keyframes listIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes cellIn { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes loginOut { to { opacity: 0; transform: scale(1.04); filter: blur(6px); } }
+@keyframes boxOut { to { opacity: 0; transform: translateY(-16px) scale(0.97); } }
+@keyframes navIn { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+@keyframes sheen { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* 1. Tabbladen: nieuw scherm schuift zacht omhoog, het vorige vervaagt weg */
+.view-section:not(.hidden) { animation: viewIn 520ms var(--ease-out) backwards; z-index: 1; }
+.view-section.view-leaving { animation: viewOut 200ms var(--ease-inout) forwards; pointer-events: none; z-index: 0; }
+
+/* 2. Inhoud van een scherm komt na elkaar binnen (stagger) */
+.view-section:not(.hidden) .pad-view > *:not(.animate-in):not(.pop-in) { animation: riseIn 560ms var(--ease-out) backwards; }
+.view-section:not(.hidden) .pad-view > *:nth-child(1) { animation-delay: 40ms; }
+.view-section:not(.hidden) .pad-view > *:nth-child(2) { animation-delay: 100ms; }
+.view-section:not(.hidden) .pad-view > *:nth-child(3) { animation-delay: 160ms; }
+.view-section:not(.hidden) .pad-view > *:nth-child(4) { animation-delay: 220ms; }
+.view-section:not(.hidden) .pad-view > *:nth-child(5) { animation-delay: 280ms; }
+.view-section:not(.hidden) .pad-view > *:nth-child(n+6) { animation-delay: 340ms; }
+.view-section:not(.hidden) .welcome-banner { animation: riseIn 600ms var(--ease-out) backwards; }
+
+/* Zijbalk + hoofdvlak van de sub-schermen (alleen opacity op het hoofdvlak: kaarten blijven stabiel) */
+.view-section:not(.hidden) .inner-sidebar { animation: slideInLeft 560ms var(--ease-out) 60ms backwards; }
+.view-section:not(.hidden) .inner-main { animation: fadeOnly 700ms ease 120ms backwards; }
+
+/* Dashboard-kaarten: staggeren op volgorde, met een veerkrachtige pop */
+.dashboard-grid > .dash-card { animation: popIn 520ms var(--ease-spring) backwards; }
+.dashboard-grid > .dash-card:nth-child(1) { animation-delay: 80ms; }
+.dashboard-grid > .dash-card:nth-child(2) { animation-delay: 140ms; }
+.dashboard-grid > .dash-card:nth-child(3) { animation-delay: 200ms; }
+.dashboard-grid > .dash-card:nth-child(4) { animation-delay: 260ms; }
+.dashboard-grid > .dash-card:nth-child(5) { animation-delay: 320ms; }
+.dashboard-grid > .dash-card:nth-child(n+6) { animation-delay: 380ms; }
+
+/* 3. Lijsten: rijen glijden één voor één binnen */
+.dashboard-list > * { animation: listIn 380ms var(--ease-out) backwards; }
+.dashboard-list > *:nth-child(1) { animation-delay: 0ms; }
+.dashboard-list > *:nth-child(2) { animation-delay: 30ms; }
+.dashboard-list > *:nth-child(3) { animation-delay: 60ms; }
+.dashboard-list > *:nth-child(4) { animation-delay: 90ms; }
+.dashboard-list > *:nth-child(5) { animation-delay: 120ms; }
+.dashboard-list > *:nth-child(6) { animation-delay: 150ms; }
+.dashboard-list > *:nth-child(7) { animation-delay: 180ms; }
+.dashboard-list > *:nth-child(8) { animation-delay: 210ms; }
+.dashboard-list > *:nth-child(n+9) { animation-delay: 240ms; }
+
+/* Kalender: golf van links naar rechts */
+.calendar-grid > * { animation: cellIn 420ms var(--ease-spring) backwards; }
+.calendar-grid > *:nth-child(7n+2) { animation-delay: 30ms; }
+.calendar-grid > *:nth-child(7n+3) { animation-delay: 60ms; }
+.calendar-grid > *:nth-child(7n+4) { animation-delay: 90ms; }
+.calendar-grid > *:nth-child(7n+5) { animation-delay: 120ms; }
+.calendar-grid > *:nth-child(7n+6) { animation-delay: 150ms; }
+.calendar-grid > *:nth-child(7n) { animation-delay: 180ms; }
+
+/* Grafiek-wissel (YTD / maand / uren) en overige in-/uitklap-blokken */
+.chart-wrapper:not(.hidden),
+.ride-summary-container:not(.hidden),
+#ride-map-view:not(.hidden) { animation: fadeOnly 450ms ease backwards; }
+
+/* 4. Micro-interacties: kaarten tillen op, knoppen veren in */
+.dash-card:hover, .chart-box:hover, .calendar-container:hover { transition-duration: 250ms; }
+.dash-card[onclick]:hover { transform: translateY(-3px); box-shadow: 0 14px 30px -14px var(--primary-glow); }
+.dash-card[onclick]:active { transform: translateY(-1px) scale(0.985); }
+.dash-card, .chart-box, .calendar-container, .dash-list-item, .btn-primary, .btn-secondary, .btn-danger, .btn-tab, .sub-nav-btn, .nav-btn {
+    transition-property: transform, background-color, border-color, color, box-shadow, opacity, filter;
+    transition-duration: 220ms;
+    transition-timing-function: var(--ease-out);
+}
+.btn-primary:hover, .btn-secondary:hover { transform: translateY(-1px); }
+.btn-primary:active, .btn-secondary:active, .btn-danger:active, .btn-tab:active, .nav-btn:active, .sub-nav-btn:active { transform: scale(0.96); }
+.nav-btn:hover { transform: translateX(3px); }
+.nav-btn.active:hover { transform: none; }
+.dash-list-item:hover { transform: translateX(3px); }
+.nav-btn::before { transition: transform 350ms var(--ease-spring), opacity 250ms ease; }
+
+/* Zijbalk bij het openen van de app */
+.app-container:not(.hidden) { animation: fadeOnly 600ms ease backwards; }
+.app-container:not(.hidden) .main-nav .nav-btn { animation: navIn 520ms var(--ease-out) backwards; }
+.app-container:not(.hidden) .main-nav .nav-btn:nth-child(1) { animation-delay: 120ms; }
+.app-container:not(.hidden) .main-nav .nav-btn:nth-child(2) { animation-delay: 170ms; }
+.app-container:not(.hidden) .main-nav .nav-btn:nth-child(3) { animation-delay: 220ms; }
+.app-container:not(.hidden) .main-nav .nav-btn:nth-child(4) { animation-delay: 270ms; }
+.app-container:not(.hidden) .main-nav .nav-btn:nth-child(5) { animation-delay: 320ms; }
+.app-container:not(.hidden) .main-nav .nav-btn:nth-child(6) { animation-delay: 370ms; }
+.app-container:not(.hidden) .main-nav .nav-btn:nth-child(n+7) { animation-delay: 420ms; }
+
+/* 5. Inloggen -> app: login vervaagt weg, de app komt erdoorheen */
+.login-container.leaving { animation: loginOut 520ms var(--ease-inout) forwards; pointer-events: none; }
+.login-container.leaving .login-box { animation: boxOut 420ms var(--ease-inout) forwards; }
+.login-box.animate-pop { animation: popIn 700ms var(--ease-spring) backwards; }
+.login-glass-bg { animation: loginFloat 14s ease-in-out infinite alternate; }
+@keyframes loginFloat { from { transform: translate(0, 0) scale(1); } to { transform: translate(-60px, 50px) scale(1.15); } }
+
+/* 6. Modals en toasts: veerkrachtiger */
+.modal { transition: opacity 280ms ease, backdrop-filter 280ms ease; }
+.modal-content { transform: translateY(24px) scale(0.94); transition: transform 460ms var(--ease-spring), opacity 280ms ease; opacity: 0; }
+.modal.show .modal-content { transform: none; opacity: 1; }
+.toast { transition: transform 520ms var(--ease-spring), opacity 300ms ease; opacity: 0; }
+.toast.show { opacity: 1; }
+
+/* Skeletons: zachtere glans */
+.skeleton { animation-duration: 1.6s; }
+
+/* 7. Thema-wissel: kleuren glijden over in plaats van te springen (klasse wordt tijdelijk door JS gezet) */
+html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
+    transition: background-color 450ms ease, color 450ms ease, border-color 450ms ease, fill 450ms ease, stroke 450ms ease, box-shadow 450ms ease !important;
+}
+
+/* Voortgangsbalken en kaartlagen */
+.progress-bar-fill { transition: width 1100ms var(--ease-out); }
+.leaflet-fade-anim .leaflet-tile { transition: opacity 400ms linear; }
+.leaflet-popup { animation: popIn 320ms var(--ease-spring) backwards; }
+
+/* Toegankelijkheid: wie minder beweging wil, krijgt die */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 1ms !important;
+        animation-delay: 0ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 1ms !important;
+        transition-delay: 0ms !important;
         scroll-behavior: auto !important;
     }
 }

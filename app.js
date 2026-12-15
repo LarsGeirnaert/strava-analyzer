@@ -302,6 +302,29 @@ function computeRunMaxSpeed(distances, times) {
     return best;
 }
 
+// Hoogtemeters voor hardlopen: de ruwe GPS-hoogte ruist (zeker zonder barometer), en als je elke kleine
+// stijging optelt krijg je veel te hoge waarden. Daarom eerst uitmiddelen (15 punten) en dan alleen
+// stijgingen tellen die minstens 3 m verschillen van het laatste referentiepunt.
+function computeSmoothedGain(elevations) {
+    const n = elevations ? elevations.length : 0;
+    if (n < 3) return 0;
+    const HALF = 7, THRESHOLD_M = 3;
+    const pre = [0];
+    for (let i = 0; i < n; i++) pre.push(pre[i] + (elevations[i] || 0));
+    const sm = new Array(n);
+    for (let i = 0; i < n; i++) {
+        const lo = Math.max(0, i - HALF), hi = Math.min(n - 1, i + HALF);
+        sm[i] = (pre[hi + 1] - pre[lo]) / (hi - lo + 1);
+    }
+    let gain = 0, ref = sm[0];
+    for (let i = 1; i < n; i++) {
+        const diff = sm[i] - ref;
+        if (diff >= THRESHOLD_M) { gain += diff; ref = sm[i]; }
+        else if (diff <= -THRESHOLD_M) { ref = sm[i]; }
+    }
+    return gain;
+}
+
 function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = null) {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlString, "text/xml");
@@ -334,7 +357,7 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
         fileName: displayName,
         summary: {
             distanceKm: totalDist.toFixed(2),
-            elevationGain: Math.round(elevationGain),
+            elevationGain: Math.round(sport === 'run' ? computeSmoothedGain(elevations) : elevationGain),
             avgSpeed: avgSpeed.toFixed(1),
             maxSpeed: maxSpeed,
             durationSec: movingTimeMs / 1000,

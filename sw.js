@@ -1,4 +1,4 @@
-const CACHE_NAME = 'strava3-cache-v6';
+const CACHE_NAME = 'strava3-cache-v10';
 const ASSETS_TO_CACHE = [
   './', './index.html', './style.css', './app.js', './ui.js', './auth.js', './running.js', './cycling.js', './communes.json'
 ];
