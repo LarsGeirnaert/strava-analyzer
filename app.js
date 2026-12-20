@@ -27,7 +27,11 @@ function initMap() {
     map.on('click', () => { if (typeof clearSegmentHighlight === 'function') clearSegmentHighlight(); });
 }
 
+let openRideToken = 0;
+const parseAsync = (...a) => window.parseGPXAsync ? window.parseGPXAsync(...a) : Promise.resolve(parseGPXData(...a));
+
 window.openRide = async function(activity) {
+    const token = ++openRideToken;
     try {
         if(window.switchTab) window.switchTab('analysis');
 
@@ -56,7 +60,9 @@ window.openRide = async function(activity) {
         const text = await fileBlob.text();
         
         // 3. Verwerk data en teken kaart (hier wordt de échte beweegtijd berekend)
-        processGPXAndRender(text, activity.fileName, true, activity.summary);
+        const rendered = await processGPXAndRender(text, activity.fileName, true, activity.summary, () => token === openRideToken);
+        if (token !== openRideToken) return; // gebruiker opende intussen een andere rit
+        if (!rendered) throw new Error('Rit kon niet verwerkt worden');
 
         // 4. Update de summary met de juiste gegevens en auto-fix de database
         if (currentRideData && currentRideData.summary) {
@@ -86,7 +92,9 @@ window.openRide = async function(activity) {
         console.error(e);
         alert(e && e.code === 'NO_FILE_DATA'
             ? "Van deze activiteit is geen GPX-bestand opgeslagen, dus ze kan niet geopend worden. Verwijder ze en upload het GPX-bestand opnieuw."
-            : "Kon rit data niet ophalen.");
+            : (navigator.onLine === false
+                ? "Je bent offline en deze rit staat nog niet op dit toestel. Open hem eerst eens met internet."
+                : "Kon rit data niet ophalen."));
     }
 };
 
@@ -103,7 +111,7 @@ async function handleFileUpload(e) {
         const text = await file.text();
 
         // Verwerk de GPX direct, ZONDER worker (isExistingRide = false)
-        const data = processGPXAndRender(text, file.name, false);
+        const data = await processGPXAndRender(text, file.name, false);
 
         if (!data) throw new Error("Kon GPX data niet verwerken");
 
@@ -143,7 +151,7 @@ async function handleFolderUpload(e) {
                 if (timeMatch && timeMatch[1]) {
                     const rideDate = new Date(timeMatch[1]).getTime();
                     if (rideDate > CUTOFF_DATE) {
-                        const data = parseGPXData(text, file.name);
+                        const data = await parseAsync(text, file.name);
                         if (data) {
                             await window.supabaseAuth.saveActivity({
                                 fileBlob: new Blob([text], {type: 'application/xml'}),
@@ -169,10 +177,11 @@ async function handleFolderUpload(e) {
     document.getElementById('folderInput').value = '';
 }
 
-function processGPXAndRender(xmlString, fileName, isExistingRide = false, existingSummary = null) {
+async function processGPXAndRender(xmlString, fileName, isExistingRide = false, existingSummary = null, stillWanted = null) {
     // Bij een opgeslagen rit respecteren we de soort die al is vastgelegd (fiets / run)
-    const data = parseGPXData(xmlString, fileName, isExistingRide, existingSummary && existingSummary.type ? existingSummary.type : null);
-    if (!data) return;
+    const data = await parseAsync(xmlString, fileName, isExistingRide, existingSummary && existingSummary.type ? existingSummary.type : null);
+    if (!data) return null;
+    if (stillWanted && !stillWanted()) return null;
     currentRideData = data;
     updateMap(data.uiData.latlngs);
 
@@ -355,6 +364,10 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
         displayName, forceType, startTime, endTime, distances, rideMaxSpeed
     );
 
+    const extras = window.AnalysisCore
+        ? window.AnalysisCore.analyzeExtras(distances, elevations, times, smoothSpeeds, hrData.hrSmooth, sport === 'run')
+        : {};
+
     return {
         xmlString: xmlString,
         fileName: displayName,
@@ -376,7 +389,10 @@ function parseGPXData(xmlString, fileName, isExistingRide = false, forceType = n
             hrDrift: hrData.hrDrift,
             z2Speed: hrData.z2Speed,
             metricsV: hrData.metricsV,
-            hrMaxUsed: hrData.hrMaxUsed
+            hrMaxUsed: hrData.hrMaxUsed,
+            climbs: extras.climbs || [],
+            paceZones: extras.paceZones || null,
+            halves: extras.halves || null
         },
         uiData: { latlngs, elevations, distances, speeds: smoothSpeeds, powers: smoothPowers, durationMs: movingTimeMs, times, hr: hrData.hrSmooth }
     };
@@ -854,7 +870,7 @@ window.fixMaxSpeeds = async function() {
             if (!act.summary || act.summary.type === 'route') continue;
             const blob = await window.supabaseAuth.getActivityFile(act.id);
             const text = await blob.text();
-            const freshData = parseGPXData(text, act.fileName, true, act.summary.type === 'run' ? 'run' : null);
+            const freshData = await parseAsync(text, act.fileName, true, act.summary.type === 'run' ? 'run' : null);
 
             if (freshData && freshData.summary) {
                 const newSummary = freshData.summary;
@@ -1012,8 +1028,7 @@ window.compareSelectedRides = async function() {
         const t1 = await b1.text();
         const t2 = await b2.text();
 
-        const d1 = window.parseGPXData(t1, act1.fileName, true);
-        const d2 = window.parseGPXData(t2, act2.fileName, true);
+        const [d1, d2] = await Promise.all([parseAsync(t1, act1.fileName, true), parseAsync(t2, act2.fileName, true)]);
 
         renderCompareUI(d1, d2);
     } catch (e) {
@@ -1151,7 +1166,7 @@ window.startCinematicReplay = async function() {
         try {
             const blob = await window.supabaseAuth.getActivityFile(ghostRideMeta.id);
             const text = await blob.text();
-            ghostData = window.parseGPXData(text, ghostRideMeta.fileName, true);
+            ghostData = await parseAsync(text, ghostRideMeta.fileName, true);
         } catch (e) {
             console.error("Fout bij ophalen ghost rit:", e);
         }
@@ -1462,12 +1477,9 @@ window.finishCSDrawing = async function() {
     const drawnDistKm = drawnDist / 1000;
 
     const segmentBounds = L.polyline(fullPath).getBounds().pad(0.05); 
-    const user = window.supabaseAuth.getCurrentUser();
-    const cacheKey = `heatmap_data_v2_${user ? user.id : ''}`;
-    const cachedHeatmap = JSON.parse(localStorage.getItem(cacheKey) || "{}");
-
     if (!window.allActivitiesCache) window.allActivitiesCache = await window.supabaseAuth.listActivities();
     const ridesToScan = window.allActivitiesCache.filter(a => a.summary.type !== 'route');
+    const cachedHeatmap = (window.ensureRoutes ? await window.ensureRoutes(ridesToScan, { onProgress: (d, t) => { instr.innerText = `Routes voorbereiden: ${d} van ${t}...`; } }) : {}) || {};
     
     let processed = 0;
     const results = [];
@@ -1476,7 +1488,7 @@ window.finishCSDrawing = async function() {
         processed++;
         instr.innerText = `Scannen: Rit ${processed} van ${ridesToScan.length}...`;
 
-        if (cachedHeatmap[act.id]) {
+        if (cachedHeatmap[act.id] && cachedHeatmap[act.id].length) {
             const pts = cachedHeatmap[act.id];
             let inBounds = false;
             for (let p of pts) {
@@ -1491,7 +1503,7 @@ window.finishCSDrawing = async function() {
         try {
             const blob = await window.supabaseAuth.getActivityFile(act.id);
             const text = await blob.text();
-            const data = window.parseGPXData(text, act.fileName, true);
+            const data = await parseAsync(text, act.fileName, true);
             if (!data || !data.uiData || !data.uiData.times) continue;
 
             const latlngs = data.uiData.latlngs;
@@ -1746,32 +1758,10 @@ window.toggleCSHeatmap = async function(show) {
     const user = window.supabaseAuth.getCurrentUser();
     if (!user) return;
 
-    const cacheKey = `heatmap_data_v2_${user.id}`;
-    let cached = JSON.parse(localStorage.getItem(cacheKey) || "{}");
-
-    // Als de cache leeg is, halen we de ritten op en genereren we de punten direct
-    if (Object.keys(cached).length === 0) {
-        if (window.showToast) window.showToast("Heatmap data inladen...", "success");
-        let acts = allActivitiesCache || await window.supabaseAuth.listActivities();
-        acts = acts.filter(a => a.summary.type !== 'route');
-
-        for (let act of acts) {
-            try {
-                const b = await window.supabaseAuth.getActivityFile(act.id);
-                const t = await b.text();
-                const parsed = window.parseGPXData(t, act.fileName, true);
-                if (parsed && parsed.uiData) {
-                    const pts = [];
-                    const { latlngs, speeds, elevations, distances } = parsed.uiData;
-                    for(let j = 0; j < latlngs.length; j += 5) {
-                        pts.push([latlngs[j][0], latlngs[j][1], speeds[j] || 0, 0]);
-                    }
-                    cached[act.id] = pts;
-                }
-            } catch (e) {}
-        }
-        try { localStorage.setItem(cacheKey, JSON.stringify(cached)); } catch(e) {}
-    }
+    let acts = allActivitiesCache || await window.supabaseAuth.listActivities();
+    acts = acts.filter(a => a.summary.type !== 'route');
+    if (window.showToast && !(window.AppCache && AppCache.persistent())) window.showToast("Heatmap data inladen...", "success");
+    const cached = window.ensureRoutes ? ((await window.ensureRoutes(acts)) || {}) : {};
 
     // Teken alle lijntjes subtiel in het oranje op de 'Mijn Segmenten' kaart
     Object.values(cached).forEach(pts => {

@@ -36,58 +36,27 @@
     }
 
     // ---------- route-cache ----------
-    // 1) geheugen  2) eigen localStorage-cache (gedownsamplede routes)  3) bestaande heatmap-cache (alleen lezen)  4) GPX ophalen
-    // De heatmap-cache (heatmap_data_v2_<id>) wordt bewust NIET beschreven: de segmentbouwer gebruikt hem als
-    // "volledig of leeg"-cache en zou anders ritten missen.
+    // geheugen -> gedeelde IndexedDB-routes (window.ensureRoute, zelfde bron als heatmap/segmenten) -> GPX ophalen (via worker)
     const mem = new Map();          // id -> [[lat,lng],...] | [] (geen GPS) | null (ophalen mislukt)
     const inflight = new Map();
-    const heatChecked = new Set();
-    let own = null, ownUid = null, saveTimer = null;
-
-    const ownKey = () => `activity_routes_v1_${userId()}`;
-    function loadOwn() {
-        const uid = userId();
-        if (own && ownUid === uid) return own;
-        ownUid = uid;
-        try { own = JSON.parse(localStorage.getItem(ownKey()) || '{}') || {}; } catch (e) { own = {}; }
-        return own;
-    }
-    function saveOwnSoon() {
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => { try { localStorage.setItem(ownKey(), JSON.stringify(own)); } catch (e) { /* vol: negeren */ } }, 800);
+    function remember(id, pts) { mem.set(id, pts); }
+    function peekRoute(id) { return mem.has(id) ? mem.get(id) : undefined; }
+    // Accepteert [lat,lng,...] en {lat,lng|lon}; geeft [[lat,lng],...] met geldige getallen
+    function toPair(p) {
+        if (!p) return null;
+        const lat = Array.isArray(p) ? +p[0] : +p.lat;
+        const lng = Array.isArray(p) ? +p[1] : +(p.lng !== undefined ? p.lng : p.lon);
+        return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
     }
     function downsample(pts) {
+        const all = [];
+        for (let i = 0; i < pts.length; i++) { const q = toPair(pts[i]); if (q) all.push(q); }
+        const step = Math.max(1, Math.ceil(all.length / MAX_ROUTE_POINTS));
         const clean = [];
-        const step = Math.max(1, Math.ceil(pts.length / MAX_ROUTE_POINTS));
-        for (let i = 0; i < pts.length; i += step) {
-            const p = pts[i];
-            if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) clean.push([+p[0].toFixed(5), +p[1].toFixed(5)]);
-        }
-        const last = pts[pts.length - 1];
-        if (last && Number.isFinite(last[0]) && Number.isFinite(last[1]) && clean.length) clean.push([+last[0].toFixed(5), +last[1].toFixed(5)]);
+        for (let i = 0; i < all.length; i += step) clean.push([+all[i][0].toFixed(5), +all[i][1].toFixed(5)]);
+        const last = all[all.length - 1];
+        if (last && clean.length) clean.push([+last[0].toFixed(5), +last[1].toFixed(5)]);
         return clean;
-    }
-    function remember(id, pts) {
-        mem.set(id, pts);
-        if (Array.isArray(pts)) { loadOwn()[id] = pts; saveOwnSoon(); }
-    }
-    // Zet routes uit de heatmap-cache in het geheugen voor activiteiten die we nog niet kennen (1x parsen per render)
-    function primeFromHeatmap(ids) {
-        const todo = ids.filter(id => !mem.has(id) && !loadOwn()[id] && !heatChecked.has(id));
-        if (!todo.length) return;
-        let heat = null;
-        try { heat = JSON.parse(localStorage.getItem(`heatmap_data_v2_${userId()}`) || 'null'); } catch (e) { /* negeren */ }
-        todo.forEach(id => {
-            heatChecked.add(id);
-            const pts = heat && heat[id];
-            if (Array.isArray(pts) && pts.length > 1) remember(id, downsample(pts.map(p => [p[0], p[1]])));
-        });
-    }
-    function peekRoute(id) {
-        if (mem.has(id)) return mem.get(id);
-        const o = loadOwn()[id];
-        if (Array.isArray(o)) { mem.set(id, o); return o; }
-        return undefined;
     }
 
     let running = 0;
@@ -103,13 +72,18 @@
         const p = withSlot(async () => {
             if (!stillWanted()) return undefined; // kaart is intussen verdwenen: niet downloaden
             try {
-                const blob = await window.supabaseAuth.getActivityFile(act.id);
-                const parsed = window.parseGPXData(await blob.text(), act.fileName, true);
-                const ll = parsed && parsed.uiData && parsed.uiData.latlngs;
-                const pts = Array.isArray(ll) && ll.length > 1 ? downsample(ll) : [];
+                let full = window.ensureRoute ? await window.ensureRoute(act) : null;
+                if (full === null || full === undefined) throw new Error('route niet beschikbaar');
+                let pts = full.length > 1 ? downsample(full) : [];
+                // Lege/onbruikbare cache-ingang terwijl de activiteit wel afstand heeft: één keer vers opnieuw opbouwen
+                if (pts.length < 2 && Number(act.summary && act.summary.distanceKm) > 0 && window.ensureRoute) {
+                    full = await window.ensureRoute(act, { force: true });
+                    pts = full && full.length > 1 ? downsample(full) : [];
+                }
                 remember(act.id, pts);
                 return pts;
             } catch (e) {
+                console.warn('Minikaartje: route ophalen mislukt voor', act.id, e && e.message);
                 mem.set(act.id, null); // deze sessie niet opnieuw proberen
                 return null;
             }
@@ -336,7 +310,6 @@
         }
 
         const visible = filtered.slice(0, st.shown);
-        primeFromHeatmap(visible.map(a => a.id));
         const frag = document.createDocumentFragment();
         visible.forEach(a => frag.appendChild(buildCard(a, sport, cfg)));
         if (filtered.length > visible.length) {

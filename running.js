@@ -717,7 +717,7 @@
                 const blob = await window.supabaseAuth.getActivityFile(act.id);
                 const text = await blob.text();
                 // Opnieuw parsen als run: geeft ook hartslag, zones en run-segmenten (1/5/10 km)
-                const data = parseGPXData(text, act.fileName, true, 'run');
+                const data = await parseAsync(text, act.fileName, true, 'run');
                 if (!data) continue;
                 ['z2Run', 'shoe'].forEach(k => { if (act.summary[k] !== undefined) data.summary[k] = act.summary[k]; });
                 await window.supabaseAuth.updateActivitySummary(act.id, data.summary);
@@ -888,7 +888,7 @@
                     try {
                         const blob = await window.supabaseAuth.getActivityFile(act.id);
                         const text = await blob.text();
-                        const fresh = parseGPXData(text, act.fileName, true, act.summary.type || null);
+                        const fresh = await parseAsync(text, act.fileName, true, act.summary.type || null);
                         if (fresh && fresh.summary) {
                             const fs = fresh.summary;
                             const patch = {
@@ -899,6 +899,10 @@
                                 metricsV: window.METRICS_V
                             };
                             if (fs.hrZones) patch.hrZones = fs.hrZones;
+                            // Fase 2: klimmen, pace-zones en eerste/tweede helft
+                            patch.climbs = fs.climbs || [];
+                            if (fs.paceZones) patch.paceZones = fs.paceZones;
+                            patch.halves = fs.halves || null;
                             // Max. snelheid van runs opnieuw (GPS-sprongen bij de start waren de oorzaak van te hoge waarden)
                             if (act.summary.type === 'run' && typeof fs.maxSpeed === 'number') patch.maxSpeed = fs.maxSpeed;
                             // Hoogtemeters van runs opnieuw (ruis in de GPS-hoogte telde mee)
@@ -970,7 +974,7 @@
     // 9. EXTRA'S: statistieken per run, weekdoel, racevoorspeller, belasting,
     //    zone 2-voortgang, label-suggesties, splits
     // ------------------------------------------------------------------
-    window.METRICS_V = 6; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
+    window.METRICS_V = 7; // ophogen = alle ritten krijgen vanzelf opnieuw hun statistieken
 
     // Hartslagdrift (efficiëntie 1e helft vs 2e helft, in %) en gemiddelde snelheid terwijl je in zone 2 zat.
     // Alleen stukken in beweging (gaten > 15 s tellen niet mee).
@@ -1075,7 +1079,7 @@
         try {
             const blob = await window.supabaseAuth.getActivityFile(act.id);
             const text = await blob.text();
-            const fresh = parseGPXData(text, act.fileName, true, act.summary.type || null);
+            const fresh = await parseAsync(text, act.fileName, true, act.summary.type || null);
             if (fresh && fresh.summary) {
                 // Update in beide caches
                 Object.assign(act.summary, fresh.summary);

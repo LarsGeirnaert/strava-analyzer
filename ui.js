@@ -1418,12 +1418,7 @@ window.setWorldMode = function(mode) {
     if(geoJsonLayer) muniMap.removeLayer(geoJsonLayer);
     if(tileLayerGroup) muniMap.removeLayer(tileLayerGroup);
 
-    const user = window.supabaseAuth.getCurrentUser();
-    if(localStorage.getItem(`heatmap_coords_${user.id}`)) {
-        drawHeatmap();
-    } else {
-        drawHeatmap();
-    }
+    drawHeatmap();
 };
 
 function updateWorldStats(mode, count = 0, total = 0) {
@@ -1459,35 +1454,10 @@ window.drawHeatmap = async function() {
     
     sortedHeatmapActs = [...acts].sort((a,b) => new Date(a.summary.rideDate) - new Date(b.summary.rideDate));
 
-    const user = window.supabaseAuth.getCurrentUser();
-    const cacheKey = `heatmap_data_v2_${user.id}`; 
-    let cached = JSON.parse(localStorage.getItem(cacheKey) || "{}");
-    let cacheUpdated = false;
+    const cached = (window.ensureRoutes ? await window.ensureRoutes(sortedHeatmapActs) : {}) || {};
 
     for (let act of sortedHeatmapActs) {
-        let pts = cached[act.id];
-        
-        if (!pts) {
-            try {
-                const b = await window.supabaseAuth.getActivityFile(act.id);
-                const t = await b.text();
-                const parsed = window.parseGPXData(t, act.fileName, true);
-                
-                if (parsed && parsed.uiData) {
-                    pts = [];
-                    const { latlngs } = parsed.uiData;
-                    
-                    for(let j = 0; j < latlngs.length; j += 5) {
-                        pts.push([
-                            parseFloat(latlngs[j][0].toFixed(5)), 
-                            parseFloat(latlngs[j][1].toFixed(5))
-                        ]);
-                    }
-                    cached[act.id] = pts;
-                    cacheUpdated = true;
-                }
-            } catch (e) { console.error("Fout bij inladen rit voor heatmap:", e); }
-        }
+        const pts = cached[act.id];
 
         if (pts && pts.length > 0) {
             const coords = pts.map(p => [p[0], p[1]]);
@@ -1508,15 +1478,6 @@ window.drawHeatmap = async function() {
                 layer: polyline,
                 timestamp: new Date(act.summary.rideDate).getTime()
             });
-        }
-    }
-
-    if (cacheUpdated) {
-        try {
-            localStorage.setItem(cacheKey, JSON.stringify(cached));
-        } catch(e) {
-            localStorage.removeItem(`heatmap_coords_${user.id}`);
-            localStorage.setItem(cacheKey, JSON.stringify(cached));
         }
     }
 
@@ -2171,10 +2132,8 @@ window.openPublicProfile = async function(userId, displayName) {
     document.getElementById('public-activities-list').innerHTML = '<div class="skeleton skeleton-list-item"></div><div class="skeleton skeleton-list-item"></div>';
 
     try {
-        const { data, error } = await window.supabase.from('activities')
-            .select('id, file_name, summary, ride_date')
-            .eq('user_id', userId)
-            .order('ride_date', { ascending: false });
+        // RLS laat je alleen je eigen activities-rijen lezen; publieke profielen gaan via een functie die geen GPX-data teruggeeft
+        const { data, error } = await window.supabase.rpc('public_activities', { p_user: userId });
 
         if (error) throw error;
 
@@ -2354,9 +2313,7 @@ window.calculateAndDrawSquadrats = async function() {
     let acts = allActivitiesCache || await window.supabaseAuth.listActivities();
     acts = acts.filter(a => a.summary.type !== 'route' && a.summary.distanceKm > 0);
 
-    const user = window.supabaseAuth.getCurrentUser();
-    const cacheKey = `heatmap_data_v2_${user.id}`; 
-    let cached = JSON.parse(localStorage.getItem(cacheKey) || "{}");
+    const cached = (window.ensureRoutes ? await window.ensureRoutes(acts) : {}) || {};
 
     let totalAreaKm2 = 0;
     let polygonCount = 0;

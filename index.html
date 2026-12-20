@@ -1394,6 +1394,7 @@
                         </div>
 
                         <div class="flight-controls">
+                            <div id="flight-climbs" class="flight-climbs hidden" aria-label="Klimmen in deze rit"></div>
                             <div class="flight-profile" id="flight-profile">
                                 <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
                                     <defs id="flight-prof-defs"></defs>
@@ -1481,11 +1482,16 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="auth.js"></script>
+    <script src="net-status.js"></script>
+    <script src="cache.js"></script>
     <script src="ui.js"></script>
+    <script src="analysis-core.js"></script>
     <script src="app.js"></script>
+    <script src="gpx-client.js"></script>
     <script src="running.js"></script>
     <script src="cycling.js"></script>
     <script src="activity-feed.js"></script>
+    <script src="analysis-extras.js"></script>
 
     <!-- Render Lucide Icons -->
     <script>
@@ -2079,7 +2085,8 @@
                 try { map.touchPitch && map.touchPitch.disable(); } catch (e) { }
                 try { map.touchZoomRotate.disableRotation(); } catch (e) { }
 
-                map.on('error', e => console.warn('3D-kaart:', e && e.error ? e.error.message : e));
+                map.on('error', e => { console.warn('3D-kaart:', e && e.error ? e.error.message : e); if (window.NetStatus) NetStatus.tileError(); });
+                map.once('idle', () => { if (window.NetStatus) NetStatus.tilesOk(); });
                 map.on('render', placeDot);
                 if (window.ResizeObserver) {
                     resizeObs = new ResizeObserver(() => { if (map) { map.resize(); applyPadding(); } });
@@ -2168,6 +2175,16 @@
                 const t = $('flight-title');
                 if (t) t.textContent = (currentRideData.fileName || 'Je rit') + ' – vlieg door je rit met terrein en hartslagzones';
                 requestAnimationFrame(initMap);
+                document.dispatchEvent(new CustomEvent('flight-opened'));
+            };
+            // Voor klimlijst e.d.: spring naar een GPS-punt (index in uiData) van de huidige rit
+            window.isFlightOpen = isOpen;
+            window.flightSeekToIdx = function (idx) {
+                if (!map || !ui || !ui.distances || !ui.distances.length) return false;
+                const dd = ui.distances, last = dd[dd.length - 1];
+                if (!(last > 0) || !(total > 0)) return false;
+                seek(clamp(dd[clamp(idx | 0, 0, dd.length - 1)] / last, 0, 1) * total, true);
+                return true;
             };
             window.setFlightSpeed = function (s) {
                 const v = parseFloat(s) || 1;
