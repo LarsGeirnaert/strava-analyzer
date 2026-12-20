@@ -17,12 +17,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
     <link rel="stylesheet" href="style.css">
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
 
     <script>
         // Laad het thema voordat de pagina rendert (voorkomt witte flits)
@@ -685,6 +685,14 @@
                             naar Overzicht</button>
 
                         <div class="margin-bottom" style="display: flex; gap: 10px; align-items: center;">
+                            <label for="playback-mode" class="sub-text" style="white-space: nowrap;">Weergave:</label>
+                            <select id="playback-mode" class="input-select" style="flex: 1;">
+                                <option value="2d" selected>2D kaart</option>
+                                <option value="3d">3D vlucht</option>
+                            </select>
+                        </div>
+
+                        <div class="margin-bottom" style="display: flex; gap: 10px; align-items: center;">
                             <button id="playback-btn" class="btn-primary" style="flex: 1;" onclick="togglePlayback()"><i
                                     data-lucide="play" style="width:16px;height:16px;margin-right:6px;"></i> Speel
                                 Af</button>
@@ -1340,72 +1348,105 @@
             </div>
 
             <div id="view-3d-flight" class="view-section hidden">
-                <div class="muni-container">
-                    <header class="pad-view flex-header">
-                        <div>
+                <div class="flight-layout">
+                    <header class="flight-header">
+                        <div class="flight-heading">
                             <h2>3D-vlucht</h2>
-                            <p class="sub-text">Vlieg door je rit met terrein en hartslagzones</p>
+                            <p class="sub-text" id="flight-title">Vlieg door je rit met terrein en hartslagzones</p>
                         </div>
-                        <div class="world-actions"
-                            style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <label style="font-size: 0.875rem; color: var(--text-main);">Terrein:</label>
-                                <input type="range" id="terrain-exaggeration" min="1" max="4" value="2.5"
-                                    style="width: 150px; accent-color: var(--primary);">
-                            </div>
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <label style="font-size: 0.875rem; color: var(--text-main);">Mobil:</label>
-                                <label class="checkbox-toggle">
-                                    <input type="checkbox" id="mobile-mode" checked>
-                                    <span class="slider round"></span>
-                                </label>
-                            </div>
+                        <div class="flight-options">
+                            <label class="flight-opt">Kaart
+                                <select id="flight-style" class="input-select"
+                                    onchange="setFlightBaseStyle(this.value)">
+                                    <option value="sat" selected>Satelliet</option>
+                                    <option value="osm">Wegenkaart</option>
+                                    <option value="dark">Donker</option>
+                                </select>
+                            </label>
+                            <label class="flight-opt">Hoogtes <strong id="terrain-value">x2.5</strong>
+                                <input type="range" id="terrain-exaggeration" min="1" max="5" step="0.5" value="2.5">
+                            </label>
+                            <button class="btn-secondary" onclick="toggle3DFlightMode()">Terug naar analyse</button>
                         </div>
                     </header>
 
-                    <div class="map-wrapper" style="flex: 1; min-height: 600px; position: relative; margin-top: 16px;">
-                        <div id="maplibre-map" style="position: absolute; top:0; left:0; width:100%; height:100%;">
+                    <div id="flight-stage" class="flight-stage">
+                        <div id="maplibre-map"></div>
+                        <div class="flight-haze"></div>
+
+                        <div class="flight-hud">
+                            <div class="flight-hud-item"><span>Snelheid</span><strong
+                                    id="flight-speed">0</strong><small>km/u</small></div>
+                            <div class="flight-hud-item" id="flight-elev-box"><span>Hoogte</span><strong
+                                    id="flight-elev">0</strong><small>m</small></div>
+                            <div class="flight-hud-item" id="flight-grade-box" data-trend="flat">
+                                <span>Helling</span><strong id="flight-grade">0.0</strong><small>%</small>
+                            </div>
+                            <div class="flight-hud-item hidden" id="flight-hr-box" data-zone="none">
+                                <span>Hartslag</span><strong id="flight-hr">–</strong><small>bpm</small>
+                            </div>
                         </div>
+
+                        <div class="flight-legend hidden" id="flight-legend">
+                            <span id="flight-legend-label"></span>
+                            <small id="flight-legend-lo"></small><i id="flight-legend-bar"></i><small
+                                id="flight-legend-hi"></small>
+                        </div>
+
+                        <div class="flight-controls">
+                            <div class="flight-profile" id="flight-profile">
+                                <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+                                    <defs id="flight-prof-defs"></defs>
+                                    <path id="flight-prof-base" fill="rgba(255,255,255,0.16)"></path>
+                                    <path id="flight-prof-done" fill="url(#flightProfGrad)" fill-opacity="0.8"
+                                        clip-path="url(#flightProfClip)"></path>
+                                    <path id="flight-prof-line" fill="none" stroke="rgba(255,255,255,0.55)"
+                                        stroke-width="1.5" vector-effect="non-scaling-stroke"></path>
+                                    <line id="flight-prof-head" x1="0" x2="0" y1="0" y2="100" stroke="#fff"
+                                        stroke-width="2" vector-effect="non-scaling-stroke"></line>
+                                </svg>
+                                <span id="flight-dist" class="flight-dist">0.0 / 0.0 km</span>
+                                <input type="range" id="flight-scrub" min="0" max="1000" value="0" step="1"
+                                    aria-label="Positie in de rit">
+                            </div>
+                            <div class="flight-buttons-row">
+                                <div class="flight-transport">
+                                    <button type="button" class="flight-icon-btn" onclick="flyToPrevPoint()"
+                                        title="5% terug (←)" aria-label="5% terug">
+                                        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                                            <path d="M6 6h2v12H6zM9.5 12 18 18V6z" />
+                                        </svg>
+                                    </button>
+                                    <button type="button" id="flight-play-btn" class="flight-icon-btn flight-play"
+                                        onclick="toggleFlightPlay()" title="Afspelen / pauze (spatie)"
+                                        aria-label="Afspelen">
+                                        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                                            <path d="M8 5v14l11-7z" />
+                                        </svg>
+                                    </button>
+                                    <button type="button" class="flight-icon-btn" onclick="flyToNextPoint()"
+                                        title="5% vooruit (→)" aria-label="5% vooruit">
+                                        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                                            <path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z" />
+                                        </svg>
+                                    </button>
+                                </div>
+                                <div id="flight-speed-chips" class="flight-chips" role="group"
+                                    aria-label="Afspeelsnelheid">
+                                    <button type="button" data-speed="0.25"
+                                        onclick="setFlightSpeed(0.25)">0.25x</button>
+                                    <button type="button" data-speed="0.5" onclick="setFlightSpeed(0.5)">0.5x</button>
+                                    <button type="button" data-speed="1" class="active"
+                                        onclick="setFlightSpeed(1)">1x</button>
+                                    <button type="button" data-speed="2" onclick="setFlightSpeed(2)">2x</button>
+                                </div>
+                            </div>
+                        </div>
+
                         <div id="flight-loading" class="map-overlay-loader hidden">
                             <div class="spinner"></div>
                             <p>3D-kaart laden...</p>
                         </div>
-                    </div>
-
-                    <div class="stats-grid pad-view margin-bottom" style="padding-top: 8px; padding-bottom: 0;">
-                        <div class="stat-widget" style="background: var(--primary-soft); border-color: var(--primary);">
-                            <span class="stat-label" style="color: var(--primary);">Snelheid</span>
-                            <span class="stat-value" id="flight-speed">0</span> <small>km/u</small>
-                        </div>
-                        <div class="stat-widget">
-                            <span class="stat-label">Hartslag</span>
-                            <span class="stat-value" id="flight-hr">0</span> <small>bpm</small>
-                        </div>
-                        <div class="stat-widget">
-                            <span class="stat-label">Hoogte</span>
-                            <span class="stat-value" id="flight-elev">0</span> <small>m</small>
-                        </div>
-                    </div>
-
-                    <div class="world-actions"
-                        style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
-                        <button id="flight-prev-btn" class="btn-secondary" style="flex:1;" onclick="flyToPrevPoint()"><i
-                                data-lucide="chevron-left" style="width:16px;height:16px;margin-right:6px;"></i>
-                            Vorige</button>
-                        <button id="flight-play-btn" class="btn-primary" style="flex:1;" onclick="toggleFlightPlay()"><i
-                                data-lucide="play" style="width:16px;height:16px;margin-right:6px;"></i> Speel</button>
-                        <button id="flight-next-btn" class="btn-secondary" style="flex:1;" onclick="flyToNextPoint()"><i
-                                data-lucide="chevron-right" style="width:16px;height:16px;margin-left:6px;"></i>
-                            Volgende</button>
-                        <select id="flight-speed-select" class="input-select" style="width: auto; padding: 6px 10px;"
-                            onchange="setFlightSpeed(this.value)">
-                            <option value="0.5">0.5x</option>
-                            <option value="1">1x Snelheid</option>
-                            <option value="2">2x Snelheid</option>
-                            <option value="5">5x Snelheid</option>
-                            <option value="10">10x Snelheid</option>
-                            <option value="20">20x Snelheid</option>
-                        </select>
                     </div>
                 </div>
             </div>
@@ -1453,8 +1494,41 @@
 
     <!-- MapLibre GL JS -->
     <script>
-        // Direct toewijzen zodra geladen
-        window.maplibre = window.maplibregl;
+        // window.maplibre wijst altijd naar de actuele window.maplibregl (ook als die pas later laadt)
+        Object.defineProperty(window, 'maplibre', { configurable: true, get: () => window.maplibregl });
+
+        // Fallback-loader: unpkg is soms traag of geblokkeerd. Dan proberen we andere CDN's.
+        window.loadMapLibre = (function () {
+            let promise = null;
+            const JS = [
+                'https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js',
+                'maplibre-gl.js' // optioneel lokaal reservebestand
+            ];
+            const ready = () => !!(window.maplibregl && window.maplibregl.Map);
+            const addScript = src => new Promise(res => {
+                const s = document.createElement('script');
+                s.src = src; s.async = true;
+                s.onload = () => res(ready());
+                s.onerror = () => res(false);
+                document.head.appendChild(s);
+            });
+            return function () {
+                if (ready()) return Promise.resolve(true);
+                if (!promise) {
+                    promise = (async () => {
+                        if (!document.querySelector('link[data-maplibre-fallback]')) {
+                            const l = document.createElement('link');
+                            l.rel = 'stylesheet'; l.setAttribute('data-maplibre-fallback', '');
+                            l.href = 'https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.css';
+                            document.head.appendChild(l);
+                        }
+                        for (const src of JS) { if (await addScript(src)) return true; }
+                        return false;
+                    })().then(ok => { if (!ok) promise = null; return ok; });
+                }
+                return promise;
+            };
+        })();
     </script>
 
 
@@ -1470,440 +1544,702 @@
     </script>
 
     <script>
-        // --- 3D VLUCHT WERKSCHEMA ---
-        let maplibreMap = null;
-        let flightMarker = null;
-        let isFlightPlaying = false;
-        let flightIndex = 0;
-        let flightSpeedSetting = 1; // 1 = 1x
-        let terrainExaggeration = 2.5;
-        let mobileMode = true;
-        let lastBearing = 0;
-        const emaAlpha = 0.3; // EMA smoothing factor
-        let emaBearing = 0;
+        // --- 3D VLUCHT ---
+        (function () {
+            const SPEEDS = [0.25, 0.5, 1, 2];
+            const BASE_DURATION_S = 150;          // 1x: de hele rit duurt ~2,5 minuut
+            const MIN_MPS = 30, MAX_MPS = 300;    // vliegsnelheid (m/s) bij 1x, begrensd
+            const ZOOM = 15.2;
+            const PITCH_BASE = 61, PITCH_MIN = 58, PITCH_MAX = 64;
+            // Camera-gladstrijken: tijdconstanten in SECONDEN (framerate-onafhankelijk via 1 - exp(-dt/tau))
+            const CAM_POS_LAMBDA = 6.5, CAM_BEARING_LAMBDA = 2.0;   // 1 - exp(-lambda * dt): centrum sneller, bearing rustiger
+            const CAM_POS_TAU = 1 / CAM_POS_LAMBDA, CAM_BEARING_TAU = 1 / CAM_BEARING_LAMBDA, CAM_PITCH_TAU = 2.0, ARROW_TAU = 0.3;
+            const EASE_MS = 450;                  // vloeiende camerasprong bij klikken/scrubben (nooit tijdens playback)
+            const MAX_TURN_DPS = 30, MAX_PITCH_DPS = 4;   // maximale draai-/kantelsnelheid (graden per seconde)
+            const DT_MAX = 0.05;                  // max. 50 ms per stap: bij een hapering schuift de tijd niet door
+            const LOOK_MIN = 250, LOOK_MAX = 400; // look-ahead (m) voor de bearing
+            const GRADE_WIN_M = 80;               // helling over een afstandsvenster van ±80 m (HUD en kleuren)
+            const GRADE_UI_TAU = 0.7, ELEV_UI_TAU = 0.4;   // low-pass op de getoonde helling/hoogte (seconden)
+            const TERRAIN_MIN = 1, TERRAIN_MAX = 5;
+            const UI_MS = 80;                     // HUD-tekst, slider, profiel: ~12 Hz
+            const TRAIL_MS = 90;                  // gereden lijn bijwerken: ~11 Hz (marker + camera blijven 60 fps)
+            const MAX_PIXEL_RATIO = 2;            // 3x-schermen renderen anders 2,25x meer pixels voor nauwelijks winst
+            const DEM_MAXZOOM = 14;               // terrein-DEM (bronresolutie is toch ~10-30 m)
+            const GRID_MIN_STEP = 5, GRID_MAX_PTS = 9000;     // uniform afstandsraster langs de route
+            const SMOOTH_PATH_M = 8, SMOOTH_CAM_M = 70, SMOOTH_ELEV_M = 50;
+            const SKY = {
+                sat: 'linear-gradient(180deg,#4f8fcf 0%,#a9cdea 50%,#dcebf6 100%)',
+                osm: 'linear-gradient(180deg,#6aa6dc 0%,#bcd9ee 50%,#eef5fa 100%)',
+                dark: 'linear-gradient(180deg,#0b1020 0%,#1a2238 55%,#2a3350 100%)'
+            };
+            const HAZE = { sat: '#bcd4e8', osm: '#cfe1f0', dark: '#141b30' };
+            const HILL = { sat: 0.45, osm: 0.5, dark: 0.35 };
+            const HR_RAMP = [[0.55, '#22c55e'], [0.68, '#eab308'], [0.80, '#FC5200'], [0.92, '#ef4444']];
+            const GRADE_RAMP = [[-6, '#3b82f6'], [-1.5, '#38bdf8'], [0, '#22c55e'], [2.5, '#eab308'], [5.5, '#FC5200'], [9, '#ef4444']];
+            const ICON_PLAY = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+            const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
 
-        function getThemeColor(varName, fallback) {
-            const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
-            return val || fallback;
-        }
+            let map = null, dotEl = null, dotState = null, resizeObs = null, introTimer = null, trailTimer = null, exagRaf = 0;
+            let ui = null;                                   // uiData van de huidige rit
+            let nGrid = 0, step = 5, total = 0;              // uniform raster: punt k ligt op afstand k*step
+            let gLng, gLat, cLng, cLat, elevU, idxU;         // g = lichte gladstrijking (marker/lijn), c = zware (camera)
+            let gCoords = [], futureLine = [];
+            let hasHr = false, hasElev = false, colorMode = 'none', maxHr = 190;
+            let nBlocks = 0, blockCols = [], blockFeats = [], segColors = [];
+            let dist = 0, playing = false, scrubbing = false;
+            let rafId = null, lastTs = 0;
+            let speedSetting = 1, exaggeration = 2.5, baseStyle = 'sat';
+            let cam = null;                                  // { lng, lat, bearing, pitch, arrow }
+            let uiTs = 0, lastZone = '', lastDotColor = '', lastX = '', lastScrub = -1;
+            let gradeDisp = null, elevDisp = null, easeUntil = 0;           // low-pass gefilterde HUD-waarden
+            let lastTrailTs = 0, lastTrailDist = -1, trailDirty = false;
+            let nativeSky = false;
+            let profClipRect = null, profHead = null;
+            let els = {};
 
-        function toggle3DFlightMode() {
-            const view3d = document.getElementById('view-3d-flight');
-            const viewAnalysis = document.getElementById('view-analysis');
+            const $ = id => document.getElementById(id);
+            const rad = Math.PI / 180;
+            const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+            const setText = (el, s) => { if (el && el._t !== s) { el._t = s; el.textContent = s; } };
 
-            if (!currentRideData || !currentRideData.uiData || !currentRideData.uiData.latlngs) {
-                if (window.showToast) window.showToast("Geen rit geladen voor 3D-vlucht.", "error");
-                return;
+            // ---------- Kleurhulpjes ----------
+            function lerpHex(a, b, t) {
+                const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+                const ch = s => ((pa >> s) & 255) + (((pb >> s) & 255) - ((pa >> s) & 255)) * t;
+                const r = Math.round(ch(16)), g = Math.round(ch(8)), bl = Math.round(ch(0));
+                return '#' + ((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1);
             }
-
-            // Toggle visibility
-            if (view3d.classList.contains('hidden')) {
-                // Open 3D view
-                view3d.classList.remove('hidden');
-                viewAnalysis.classList.add('hidden');
-
-                initMaplibreMap();
-                setupFlightControls();
-            } else {
-                // Close 3D view
-                isFlightPlaying = false;
-                view3d.classList.add('hidden');
-                if (window.switchTab) window.switchTab('analysis');
-            }
-        }
-
-        function initMaplibreMap() {
-            const mapContainer = document.getElementById('maplibre-map');
-            if (!mapContainer) return;
-
-            // Stop existing map if any
-            if (maplibreMap) {
-                maplibreMap.remove();
-                maplibreMap = null;
-            }
-
-            // Check if mobile mode
-            const mobileToggle = document.getElementById('mobile-mode');
-            mobileMode = window.innerWidth < 768 || (mobileToggle && mobileToggle.checked);
-            const primaryColor = getThemeColor('--primary', '#FC4C02');
-
-            // Create MapLibre map
-            const MapClass = window.maplibre && window.maplibre.Map;
-            if (!MapClass) {
-                if (window.showToast) window.showToast("MapLibre bibliotheek is nog niet geladen.", "error");
-                return;
-            }
-            maplibreMap = new MapClass({
-                container: 'maplibre-map',
-                style: {
-                    "version": 8,
-                    "sources": {
-                        "osm": {
-                            "type": "raster",
-                            "tiles": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-                            "tileSize": 256,
-                            "attribution": "© OpenStreetMap"
-                        }
-                    },
-                    "layers": [
-                        {
-                            "id": "osm",
-                            "type": "raster",
-                            "source": "osm"
-                        }
-                    ]
-                },
-                center: [currentRideData.uiData.latlngs[0][1], currentRideData.uiData.latlngs[0][0]],
-                zoom: 14,
-                pitch: mobileMode ? 45 : 60,
-                bearing: 0,
-                antialias: !mobileMode
-            });
-
-            // Wait for map to load
-            maplibreMap.on('load', () => {
-                const loader = document.getElementById('flight-loading');
-                if (loader) loader.classList.add('hidden');
-
-                // Add terrain source with AWS Terrarium
-                maplibreMap.addSource('terrain', {
-                    'type': 'raster-dem',
-                    'tiles': ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
-                    'tileSize': 256,
-                    'encoding': 'terrarium'
-                });
-
-                // Set terrain with exaggeration
-                maplibreMap.setTerrain({ 'source': 'terrain', 'exaggeration': terrainExaggeration });
-
-                // Add sky layer
-                maplibreMap.addLayer({
-                    'id': 'sky',
-                    'type': 'sky',
-                    'paint': {
-                        'sky-type': 'atmosphere',
-                        'sky-atmosphere-sun': [0.0, 0.0],
-                        'sky-atmosphere-sun-intensity': 0.5
+            function ramp(stops, v) {
+                if (v <= stops[0][0]) return stops[0][1];
+                for (let i = 1; i < stops.length; i++) {
+                    if (v <= stops[i][0]) {
+                        const a = stops[i - 1], b = stops[i];
+                        return lerpHex(a[1], b[1], (v - a[0]) / (b[0] - a[0]));
                     }
-                });
+                }
+                return stops[stops.length - 1][1];
+            }
+            function rampCss(stops, lo, hi) {
+                return 'linear-gradient(90deg,' + stops.map(s => s[1] + ' ' + (clamp((s[0] - lo) / (hi - lo), 0, 1) * 100).toFixed(0) + '%').join(',') + ')';
+            }
 
-                // Add flight path source
-                maplibreMap.addSource('flight-path', {
-                    'type': 'geojson',
-                    'data': {
-                        'type': 'Feature',
-                        'geometry': {
-                            'type': 'LineString',
-                            'coordinates': currentRideData.uiData.latlngs.map(l => [l[1], l[0]])
-                        }
+            // ---------- Route & data ----------
+            function haversine(lng1, lat1, lng2, lat2) {
+                const dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+                const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+                return 12742000 * Math.asin(Math.min(1, Math.sqrt(a)));
+            }
+            function windowAvg(arr, i, r) {
+                if (!arr) return undefined;
+                let s = 0, n = 0;
+                for (let k = Math.max(0, i - r); k <= Math.min(arr.length - 1, i + r); k++) {
+                    if (isFinite(arr[k])) { s += arr[k]; n++; }
+                }
+                return n ? s / n : undefined;
+            }
+            // Box-blur met prefix-sommen (O(n)); het venster krimpt aan de uiteinden zodat begin/eind exact blijven
+            function boxBlur(src, r) {
+                const n = src.length;
+                if (r < 1 || n < 3) return src;
+                const pre = new Float64Array(n + 1);
+                for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + src[i];
+                const out = new Float64Array(n);
+                for (let i = 0; i < n; i++) {
+                    const w = Math.min(r, i, n - 1 - i);
+                    out[i] = (pre[i + w + 1] - pre[i - w]) / (2 * w + 1);
+                }
+                return out;
+            }
+            function smooth(src, r, passes) { let a = src; for (let k = 0; k < passes; k++) a = boxBlur(a, r); return a; }
+
+            // O(1)-opzoeken op het uniforme afstandsraster (geen binair zoeken per frame)
+            function lerpGrid(arr, d) {
+                const f = clamp(d, 0, total) / step;
+                const i = Math.min(nGrid - 2, Math.floor(f));
+                return arr[i] + (arr[i + 1] - arr[i]) * (f - i);
+            }
+            const posAt = d => ({ lng: lerpGrid(gLng, d), lat: lerpGrid(gLat, d) });
+            const camAt = d => ({ lng: lerpGrid(cLng, d), lat: lerpGrid(cLat, d) });
+            const posLL = d => [lerpGrid(gLng, d), lerpGrid(gLat, d)];
+            const elevAt = d => lerpGrid(elevU, d);
+            const idxAt = d => idxU[Math.round(clamp(d, 0, total) / step)];
+            function gradeAt(d, W) {
+                if (!hasElev) return 0;
+                const a = Math.max(0, d - W), b = Math.min(total, d + W);
+                if (b - a < W * 0.6) return 0;
+                return clamp((elevAt(b) - elevAt(a)) / (b - a) * 100, -25, 25);
+            }
+            function bearingBetween(lng1, lat1, lng2, lat2) {
+                const y = Math.sin((lng2 - lng1) * rad) * Math.cos(lat2 * rad);
+                const x = Math.cos(lat1 * rad) * Math.sin(lat2 * rad) - Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos((lng2 - lng1) * rad);
+                return (Math.atan2(y, x) / rad + 360) % 360;
+            }
+            const metersPerSecond = () => clamp(total / BASE_DURATION_S, MIN_MPS, MAX_MPS) * speedSetting;
+            const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
+
+            function lineBetween(d0, d1) {
+                const a = Math.ceil(d0 / step + 1e-9), b = Math.floor(d1 / step - 1e-9);
+                const out = [posLL(d0)];
+                for (let i = a; i <= b; i++) out.push(gCoords[i]);
+                out.push(posLL(d1));
+                return out;
+            }
+
+            function prepareRoute() {
+                ui = currentRideData.uiData;
+                const ll = ui.latlngs;
+                const rLng = [], rLat = [], rIdx = [], rCum = [];
+                let acc = 0;
+                for (let i = 0; i < ll.length; i++) {
+                    const p = ll[i];
+                    if (!p || !isFinite(p[0]) || !isFinite(p[1])) continue;
+                    if (rLng.length) acc += haversine(rLng[rLng.length - 1], rLat[rLat.length - 1], p[1], p[0]);
+                    rLng.push(p[1]); rLat.push(p[0]); rIdx.push(i); rCum.push(acc);
+                }
+                total = acc; nGrid = 0;
+                const nRaw = rLng.length;
+                if (nRaw < 2 || total < 5) return;
+
+                // Hoogte: ontbrekende waarden aanvullen
+                const rawE = rIdx.map(i => ui.elevations ? ui.elevations[i] : NaN);
+                const finite = rawE.filter(isFinite);
+                let prev = finite.length ? finite[0] : 0;
+                const filled = rawE.map(v => { if (isFinite(v)) prev = v; return prev; });
+
+                // Hersampelen naar een uniform raster op afstand: positie en hoogte worden zo vanzelf
+                // vloeiend tussen twee GPX-punten geïnterpoleerd (t = afstand-fractie), ook bij onregelmatige punten
+                step = Math.max(GRID_MIN_STEP, total / GRID_MAX_PTS);
+                nGrid = Math.max(2, Math.ceil(total / step) + 1);
+                step = total / (nGrid - 1);
+                const lng0 = new Float64Array(nGrid), lat0 = new Float64Array(nGrid), el0 = new Float64Array(nGrid);
+                idxU = new Int32Array(nGrid);
+                let j = 0;
+                for (let k = 0; k < nGrid; k++) {
+                    const d = k * step;
+                    while (j < nRaw - 2 && rCum[j + 1] < d) j++;
+                    const span = rCum[j + 1] - rCum[j], f = span > 0 ? clamp((d - rCum[j]) / span, 0, 1) : 0;
+                    lng0[k] = rLng[j] + (rLng[j + 1] - rLng[j]) * f;
+                    lat0[k] = rLat[j] + (rLat[j + 1] - rLat[j]) * f;
+                    el0[k] = filled[j] + (filled[j + 1] - filled[j]) * f;
+                    idxU[k] = rIdx[f > 0.5 ? j + 1 : j];
+                }
+                const rP = Math.max(1, Math.round(SMOOTH_PATH_M / step));
+                const rC = Math.max(1, Math.round(SMOOTH_CAM_M / step));
+                const rE = Math.max(1, Math.round(SMOOTH_ELEV_M / step));
+                gLng = smooth(lng0, rP, 2); gLat = smooth(lat0, rP, 2);      // marker + lijn: GPS-ruis eruit, bochten blijven
+                cLng = smooth(lng0, rC, 2); cLat = smooth(lat0, rC, 2);      // camera: veel rustiger pad
+                elevU = smooth(el0, rE, 3);                                  // low-pass op de hoogte
+                let eMin = Infinity, eMax = -Infinity;
+                for (let k = 0; k < nGrid; k++) { if (elevU[k] < eMin) eMin = elevU[k]; if (elevU[k] > eMax) eMax = elevU[k]; }
+                hasElev = finite.length > nRaw * 0.5 && (eMax - eMin) >= 2;
+
+                gCoords = new Array(nGrid);
+                for (let k = 0; k < nGrid; k++) gCoords[k] = [gLng[k], gLat[k]];
+                const dec = Math.max(1, Math.ceil(nGrid / 1500));
+                futureLine = [];
+                for (let k = 0; k < nGrid; k += dec) futureLine.push(gCoords[k]);
+                futureLine.push(gCoords[nGrid - 1]);
+
+                hasHr = !!(currentRideData.summary && currentRideData.summary.hasHr) && !!ui.hr && ui.hr.some(v => v > 0);
+                maxHr = (currentRideData.summary && (currentRideData.summary.hrMaxUsed || currentRideData.summary.maxHr)) || 190;
+                colorMode = hasHr ? 'hr' : (hasElev ? 'grade' : 'none');
+
+                // Kleurblokjes langs de route (afstand-gebaseerd) + de bijbehorende GeoJSON-lijnstukken
+                nBlocks = clamp(Math.round(total / 30), 24, 700);
+                blockCols = []; blockFeats = [];
+                let lastCol = '#FC5200';
+                for (let k = 0; k < nBlocks; k++) {
+                    const d0 = total * k / nBlocks, d1 = total * (k + 1) / nBlocks, mid = (d0 + d1) / 2;
+                    if (colorMode === 'hr') {
+                        const hr = windowAvg(ui.hr, idxAt(mid), 3);
+                        if (hr > 0) lastCol = ramp(HR_RAMP, hr / maxHr);
+                    } else if (colorMode === 'grade') {
+                        lastCol = ramp(GRADE_RAMP, gradeAt(mid, GRADE_WIN_M));
                     }
-                });
+                    blockCols.push(lastCol);
+                    blockFeats.push({ type: 'Feature', properties: { k: 'seg', c: lastCol }, geometry: { type: 'LineString', coordinates: lineBetween(d0, d1) } });
+                }
+                segColors = colorMode === 'none' ? [] : blockCols;
+            }
 
-                // Add flight path layer
-                maplibreMap.addLayer({
-                    'id': 'flight-path',
-                    'type': 'line',
-                    'source': 'flight-path',
-                    'layout': {
-                        'line-join': 'round',
-                        'line-cap': 'round'
-                    },
-                    'paint': {
-                        'line-color': primaryColor,
-                        'line-width': 8,
-                        'line-opacity': 0.9
+            // ---------- Hoogteprofiel + legenda ----------
+            function buildProfile() {
+                const M = 200;
+                const vals = [];
+                for (let i = 0; i < M; i++) vals.push(hasElev ? elevAt(total * i / (M - 1)) : 0);
+                const sm = vals.map((_, i) => windowAvg(vals, i, 2));
+                let mn = Math.min(...sm), mx = Math.max(...sm);
+                if (mx - mn < 15) { const mid = (mx + mn) / 2; mn = mid - 7.5; mx = mid + 7.5; }
+                const y = v => (100 - 8 - ((v - mn) / (mx - mn)) * 70).toFixed(1);
+                let line = '';
+                sm.forEach((v, i) => { line += (i ? 'L' : 'M') + (i * 1000 / (M - 1)).toFixed(1) + ',' + y(v); });
+                const area = line + 'L1000,100L0,100Z';
+                const stopN = Math.min(40, Math.max(2, segColors.length || 2));
+                let stops = '';
+                for (let i = 0; i < stopN; i++) {
+                    const col = segColors.length ? segColors[Math.min(segColors.length - 1, Math.floor((i + 0.5) / stopN * segColors.length))] : '#FC5200';
+                    stops += '<stop offset="' + ((i + 0.5) / stopN).toFixed(3) + '" stop-color="' + col + '"/>';
+                }
+                $('flight-prof-defs').innerHTML =
+                    '<linearGradient id="flightProfGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="0">' + stops + '</linearGradient>' +
+                    '<clipPath id="flightProfClip"><rect id="flightProfClipRect" x="0" y="0" width="0" height="100"/></clipPath>';
+                $('flight-prof-base').setAttribute('d', area);
+                $('flight-prof-done').setAttribute('d', area);
+                $('flight-prof-line').setAttribute('d', line);
+                profClipRect = $('flightProfClipRect'); profHead = $('flight-prof-head');
+                lastX = '';
+
+                // Legenda en HUD-kaartjes
+                const lg = $('flight-legend');
+                if (lg) {
+                    lg.classList.toggle('hidden', colorMode === 'none');
+                    if (colorMode === 'hr') {
+                        $('flight-legend-label').textContent = 'Hartslag';
+                        $('flight-legend-bar').style.background = rampCss(HR_RAMP, 0.5, 0.95);
+                        $('flight-legend-lo').textContent = 'rustig'; $('flight-legend-hi').textContent = 'max';
+                    } else if (colorMode === 'grade') {
+                        $('flight-legend-label').textContent = 'Helling';
+                        $('flight-legend-bar').style.background = rampCss(GRADE_RAMP, -6, 9);
+                        $('flight-legend-lo').textContent = '−6%'; $('flight-legend-hi').textContent = '+9%';
                     }
-                });
+                }
+                $('flight-hr-box').classList.toggle('hidden', !hasHr);
+                $('flight-grade-box').classList.toggle('hidden', !hasElev);
+                $('flight-elev-box').classList.toggle('hidden', !hasElev);
+            }
 
-                // Add flight marker
-                const MarkerClass = window.maplibre && window.maplibre.Marker;
-                if (!MarkerClass) {
-                    console.error("MapLibre Marker class not available");
+            // ---------- UI ----------
+            function cacheEls() {
+                els = {
+                    speed: $('flight-speed'), elev: $('flight-elev'), grade: $('flight-grade'), gradeBox: $('flight-grade-box'),
+                    hr: $('flight-hr'), hrBox: $('flight-hr-box'), dist: $('flight-dist'), scrub: $('flight-scrub')
+                };
+            }
+            function setPlayUi() {
+                const b = $('flight-play-btn');
+                if (b) { b.innerHTML = playing ? ICON_PAUSE : ICON_PLAY; b.setAttribute('aria-label', playing ? 'Pauze' : 'Afspelen'); }
+            }
+            function setSpeedUi() {
+                document.querySelectorAll('#flight-speed-chips button').forEach(bt =>
+                    bt.classList.toggle('active', parseFloat(bt.dataset.speed) === speedSetting));
+            }
+            function showLoader(on) { const l = $('flight-loading'); if (l) l.classList.toggle('hidden', !on); }
+            function setBackgrounds() {
+                const c = $('maplibre-map'), s = $('flight-stage');
+                if (c) c.style.background = SKY[baseStyle] || SKY.sat;
+                if (s) s.style.setProperty('--haze', HAZE[baseStyle] || HAZE.sat);
+            }
+
+            // Alle DOM-tekst, slider en profiel in één gedoseerde (~12 Hz) update; alleen schrijven als de waarde echt verandert
+            function updateUi(force) {
+                if (!els.speed || !ui) return;
+                const now = performance.now();
+                if (!force && now - uiTs < UI_MS) return;
+                const dtUi = Math.min(0.5, Math.max(0.001, (now - (uiTs || now - UI_MS)) / 1000));
+                uiTs = now;
+                const p = total ? dist / total : 0;
+                if (els.scrub && !scrubbing) {
+                    const v = Math.round(p * 1000);
+                    if (v !== lastScrub) { lastScrub = v; els.scrub.value = v; }
+                }
+                setText(els.dist, (dist / 1000).toFixed(1) + ' / ' + (total / 1000).toFixed(1) + ' km');
+                const x = (p * 1000).toFixed(1);
+                if (profClipRect && x !== lastX) {
+                    lastX = x;
+                    profClipRect.setAttribute('width', x);
+                    if (profHead) profHead.setAttribute('transform', 'translate(' + x + ' 0)');
+                }
+                const idx = idxAt(dist);
+                const sp = windowAvg(ui.speeds, idx, 3);
+                setText(els.speed, sp !== undefined ? sp.toFixed(1) : '0');
+                if (hasElev) {
+                    // Low-pass (exponentieel) bovenop de afstandsvensters; bij springen (force/scrubben) direct naar de nieuwe waarde
+                    const eRaw = elevAt(dist), gRaw = gradeAt(dist, GRADE_WIN_M);
+                    elevDisp = (force || elevDisp === null) ? eRaw : elevDisp + (eRaw - elevDisp) * (1 - Math.exp(-dtUi / ELEV_UI_TAU));
+                    gradeDisp = (force || gradeDisp === null) ? gRaw : gradeDisp + (gRaw - gradeDisp) * (1 - Math.exp(-dtUi / GRADE_UI_TAU));
+                    setText(els.elev, String(Math.round(elevDisp)));
+                    const g = gradeDisp;
+                    setText(els.grade, (g > 0.05 ? '+' : g < -0.05 ? '−' : '') + Math.abs(g).toFixed(1));
+                    const trend = g > 1 ? 'up' : g < -1 ? 'down' : 'flat';
+                    if (els.gradeBox.dataset.trend !== trend) els.gradeBox.dataset.trend = trend;
+                }
+                if (hasHr) {
+                    const hr = windowAvg(ui.hr, idx, 2) || 0;
+                    setText(els.hr, hr ? String(Math.round(hr)) : '–');
+                    const ratio = hr / maxHr;
+                    const zone = !hr ? 'none' : ratio < 0.6 ? 'z1' : ratio < 0.8 ? 'z2' : 'z3';
+                    if (zone !== lastZone) { lastZone = zone; els.hrBox.dataset.zone = zone; }
+                }
+            }
+
+            // ---------- Gereden route ----------
+            // Waarom geen line-gradient + setPaintProperty: in MapLibre 3.6.2 maakt elke paint-wijziging het hele
+            // terrein-cache ongeldig (alle tegels opnieuw naar textuur renderen) en wordt de gradient per tegel
+            // met slechts 256 texels over de héle route opnieuw berekend. Daarom: kleurblokjes als GeoJSON, gedoseerd bijgewerkt.
+            function trailData(d) {
+                const feats = [];
+                if (d > 0.5) {
+                    const iEnd = Math.min(nGrid - 1, Math.floor(d / step));
+                    const cs = gCoords.slice(0, iEnd + 1);
+                    cs.push(posLL(d));
+                    feats.push({ type: 'Feature', properties: { k: 'casing' }, geometry: { type: 'LineString', coordinates: cs } });
+                    const kDone = Math.min(nBlocks, Math.floor(d / total * nBlocks));
+                    for (let i = 0; i < kDone; i++) feats.push(blockFeats[i]);
+                    if (kDone < nBlocks) {
+                        const d0 = total * kDone / nBlocks;
+                        if (d - d0 > 0.3) feats.push({ type: 'Feature', properties: { k: 'seg', c: blockCols[kDone] }, geometry: { type: 'LineString', coordinates: lineBetween(d0, d) } });
+                    }
+                }
+                return { type: 'FeatureCollection', features: feats };
+            }
+            function pushTrail(force) {
+                if (!map) return;
+                const src = map.getSource('flight-trail');
+                if (!src) return;
+                const now = performance.now();
+                if (!force && now - lastTrailTs < TRAIL_MS) {
+                    trailDirty = true;
+                    if (!trailTimer) trailTimer = setTimeout(() => { trailTimer = null; if (trailDirty) pushTrail(true); }, TRAIL_MS);
                     return;
                 }
-                const markerEl = document.createElement('div');
-                markerEl.className = 'flight-marker';
-                markerEl.innerHTML = `<div style="width: 20px; height: 20px; background: ${primaryColor}; border-radius: 50%; box-shadow: 0 0 12px var(--primary-glow);"></div>`;
-                flightMarker = new MarkerClass(markerEl)
-                    .setLngLat([currentRideData.uiData.latlngs[0][1], currentRideData.uiData.latlngs[0][0]])
-                    .addTo(maplibreMap);
+                if (!force && Math.abs(dist - lastTrailDist) < 2) return;     // minder dan 2 m: niets te tekenen
+                lastTrailTs = now; trailDirty = false; lastTrailDist = dist;
+                src.setData(trailData(dist));
+            }
 
-                // Start playback
-                startPlayback();
+            // Positiemarker: eigen DOM-element i.p.v. maplibregl.Marker. Die doet bij 3D-terrein elke 100 ms een
+            // map.unproject() = gl.readPixels op de GPU (synchrone stall). Hier alleen projecteren (CPU) en een transform zetten,
+            // precies na het tekenen van elk kaartframe zodat marker en kaart nooit een frame uit elkaar lopen.
+            function placeDot() {
+                if (!map || !dotEl || !dotState) return;
+                const p = map.project([dotState.lng, dotState.lat]);
+                dotEl.style.transform = 'translate(' + p.x.toFixed(2) + 'px,' + p.y.toFixed(2) + 'px) translate(-50%,-50%) rotateX(' +
+                    map.getPitch().toFixed(2) + 'deg) rotateZ(' + (dotState.arrow - map.getBearing()).toFixed(2) + 'deg)';
+            }
+
+            // ---------- Camera & render ----------
+            function render(dt, snap, ease) {
+                if (!map || nGrid < 2) return;
+                const mps = metersPerSecond();
+                const pos = posAt(dist);
+                const here = camAt(dist);
+                const look = camAt(dist + clamp(LOOK_MIN + mps * 0.5, LOOK_MIN, LOOK_MAX));     // 250-400 m vooruit: richting
+                const aim = camAt(dist + clamp(30 + mps * 0.6, 30, 170));                       // iets vooruit: camerapunt
+                const near = camAt(dist + 30);                                                  // dichtbij: pijl
+                const moved = (a, b) => Math.abs(a.lng - b.lng) + Math.abs(a.lat - b.lat) > 1e-7;
+                const tb = moved(look, here) ? bearingBetween(here.lng, here.lat, look.lng, look.lat) : (cam ? cam.bearing : 0);
+                const ab = moved(near, here) ? bearingBetween(here.lng, here.lat, near.lng, near.lat) : (cam ? cam.arrow : tb);
+                const turn = cam ? Math.abs(angDiff(tb, cam.bearing)) : 0;
+                const tp = clamp(PITCH_BASE + clamp(gradeAt(dist + 60, 100) * 0.5, -3, 3) - clamp(turn / 15, 0, 3), PITCH_MIN, PITCH_MAX);
+
+                if (!cam || snap) {
+                    cam = { lng: aim.lng, lat: aim.lat, bearing: tb, pitch: tp, arrow: ab };
+                } else {
+                    const aPos = 1 - Math.exp(-dt / CAM_POS_TAU);
+                    cam.lng += (aim.lng - cam.lng) * aPos;
+                    cam.lat += (aim.lat - cam.lat) * aPos;
+                    // hoek-veilig: kortste weg om de cirkel, dus geen sprong bij 360° -> 0°
+                    // plus een maximale draaisnelheid, zodat haarspeldbochten nooit nerveus aanvoelen
+                    const dB = clamp(angDiff(tb, cam.bearing) * (1 - Math.exp(-dt / CAM_BEARING_TAU)), -MAX_TURN_DPS * dt, MAX_TURN_DPS * dt);
+                    cam.bearing = (cam.bearing + dB + 360) % 360;
+                    const dP = (tp - cam.pitch) * (1 - Math.exp(-dt / CAM_PITCH_TAU));
+                    cam.pitch += clamp(dP, -MAX_PITCH_DPS * dt, MAX_PITCH_DPS * dt);
+                    cam.arrow = (cam.arrow + angDiff(ab, cam.arrow) * (1 - Math.exp(-dt / ARROW_TAU)) + 360) % 360;
+                }
+                dotState = { lng: pos.lng, lat: pos.lat, arrow: cam.arrow };
+                if (dotEl && segColors.length) {
+                    const col = segColors[Math.min(segColors.length - 1, Math.floor(dist / total * segColors.length))];
+                    if (col !== lastDotColor) { lastDotColor = col; dotEl.style.setProperty('--dot', col); }
+                }
+                const nowMs = performance.now();
+                if (snap && ease) {
+                    // eenmalige zachte sprong (klik/knop/scrub); bearing via kortste weg
+                    const b0 = map.getBearing();
+                    easeUntil = nowMs + EASE_MS;
+                    map.easeTo({ center: [cam.lng, cam.lat], bearing: b0 + angDiff(cam.bearing, b0), pitch: cam.pitch, duration: EASE_MS, easing: t => t * (2 - t), essential: true });
+                } else if (nowMs >= easeUntil) {
+                    map.jumpTo({ center: [cam.lng, cam.lat], bearing: cam.bearing, pitch: cam.pitch });   // playback: precies 1 jumpTo per frame
+                }
+                pushTrail(false);
+                updateUi(snap && !scrubbing);
+            }
+
+            function frame(ts) {
+                rafId = null;
+                if (!playing || !map) return;
+                // ts = rAF-tijdstempel op dezelfde klok als performance.now(), maar vsync-vast (stabieler dan now() binnen de callback)
+                const dt = lastTs ? Math.min((ts - lastTs) / 1000, DT_MAX) : 1 / 60;
+                lastTs = ts;
+                if (!scrubbing) dist += metersPerSecond() * dt;
+                if (dist >= total) {
+                    dist = total; playing = false; setPlayUi();
+                    render(dt, false); updateUi(true); pushTrail(true);
+                    return;
+                }
+                render(dt, false);
+                rafId = requestAnimationFrame(frame);
+            }
+            function startLoop() { if (rafId) cancelAnimationFrame(rafId); lastTs = 0; rafId = requestAnimationFrame(frame); }
+            function stopLoop() { if (rafId) cancelAnimationFrame(rafId); rafId = null; lastTs = 0; }
+            function play() {
+                if (!map || nGrid < 2) return;
+                if (dist >= total - 1) { dist = 0; render(0, true); pushTrail(true); }
+                playing = true; setPlayUi(); startLoop();
+            }
+            function pause() { playing = false; stopLoop(); setPlayUi(); }
+            function seek(d, ease) {
+                const prev = dist;
+                dist = clamp(d, 0, total);
+                // alleen grote sprongen (klik in profiel, vorige/volgende) easen; doorlopend slepen blijft direct (geen herstart-gestotter)
+                const jump = ease === undefined ? Math.abs(dist - prev) > total * 0.03 : ease;
+                if (!jump) easeUntil = 0;
+                render(0, true, jump);
+            }
+
+            // ---------- Kaart ----------
+            function destroyMap() {
+                stopLoop(); playing = false;
+                clearTimeout(introTimer); clearTimeout(trailTimer); trailTimer = null;
+                if (exagRaf) { cancelAnimationFrame(exagRaf); exagRaf = 0; }
+                if (resizeObs) { resizeObs.disconnect(); resizeObs = null; }
+                if (dotEl && dotEl.parentNode) dotEl.parentNode.removeChild(dotEl);
+                dotEl = null; dotState = null;
+                if (map) { map.remove(); map = null; }
+                cam = null; lastZone = ''; lastDotColor = ''; lastX = ''; lastScrub = -1; gradeDisp = null; elevDisp = null;
+                lastTrailTs = 0; lastTrailDist = -1; trailDirty = false; uiTs = 0; nativeSky = false; easeUntil = 0;
+                const s = $('flight-stage'); if (s) s.classList.remove('native-sky');
+            }
+            function applyPadding() {
+                if (!map || typeof map.setPadding !== 'function') return;
+                const h = map.getContainer().clientHeight;
+                try { map.setPadding({ top: Math.round(h * 0.12), bottom: 0, left: 0, right: 0 }); } catch (e) { }
+            }
+            function applyHillshade() {
+                if (!map || !map.getLayer('hills')) return;
+                map.setPaintProperty('hills', 'hillshade-exaggeration', HILL[baseStyle] || 0.4);
+            }
+
+            function initMap() {
+                destroyMap();
+                if (!$('maplibre-map')) return;
+                if (!(window.maplibregl && window.maplibregl.Map)) {
+                    showLoader(true);
+                    if (window.showToast) window.showToast('MapLibre wordt geladen…', 'info');
+                    window.loadMapLibre().then(ok => {
+                        const v = $('view-3d-flight');
+                        if (ok && v && !v.classList.contains('hidden')) initMap();
+                        else if (!ok) {
+                            showLoader(false);
+                            if (window.showToast) window.showToast('MapLibre kon niet geladen worden. Controleer je verbinding of adblocker.', 'error', 8000);
+                        }
+                    });
+                    return;
+                }
+                prepareRoute();
+                if (nGrid < 2 || total < 5) {
+                    if (window.showToast) window.showToast('Deze rit heeft te weinig GPS-punten voor een 3D-vlucht.', 'error');
+                    return;
+                }
+                cacheEls();
+                buildProfile();
+                dist = 0; playing = false; setPlayUi(); setBackgrounds();
+                showLoader(true);
+
+                const raster = (tiles, attr) => ({ type: 'raster', tiles, tileSize: 256, maxzoom: 19, attribution: attr });
+                const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
+                // Let op: MapLibre waarschuwt zelf dat hillshade + terrein op dezelfde DEM-bron de kwaliteit verlaagt, dus blijven het twee bronnen
+                map = new maplibregl.Map({
+                    container: 'maplibre-map',
+                    style: {
+                        version: 8,
+                        sources: {
+                            'base-osm': raster(['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], '© OpenStreetMap'),
+                            'base-sat': raster(['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], 'Tiles © Esri'),
+                            'base-dark': raster(['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'], '© CARTO © OpenStreetMap'),
+                            dem: { type: 'raster-dem', tiles: demTiles, tileSize: 256, encoding: 'terrarium', maxzoom: DEM_MAXZOOM },
+                            'dem-hs': { type: 'raster-dem', tiles: demTiles, tileSize: 256, encoding: 'terrarium', maxzoom: 13 }
+                        },
+                        layers: ['osm', 'sat', 'dark'].map(k => ({
+                            id: 'base-' + k, type: 'raster', source: 'base-' + k,
+                            layout: { visibility: k === baseStyle ? 'visible' : 'none' },
+                            // geen cross-fade tussen tegelniveaus en vloeiende hersampling: scherper bij bewegen/scrubben
+                            paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' }
+                        }))
+                    },
+                    center: [gLng[0], gLat[0]],
+                    zoom: ZOOM, pitch: PITCH_BASE, maxPitch: 75, bearing: 0,
+                    fadeDuration: 0, antialias: true, attributionControl: false,
+                    maxTileCacheSize: 512,          // meer tegels in het geheugen: minder herladen na terugspoelen/scrubben
+                    refreshExpiredTiles: false, renderWorldCopies: false,
+                    pixelRatio: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
+                });
+                map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+                // De camera wordt automatisch gestuurd: handmatig draaien/kantelen uitgeschakeld (zoomen blijft kunnen)
+                try { map.dragRotate.disable(); } catch (e) { }
+                try { map.touchPitch && map.touchPitch.disable(); } catch (e) { }
+                try { map.touchZoomRotate.disableRotation(); } catch (e) { }
+
+                map.on('error', e => console.warn('3D-kaart:', e && e.error ? e.error.message : e));
+                map.on('render', placeDot);
+                if (window.ResizeObserver) {
+                    resizeObs = new ResizeObserver(() => { if (map) { map.resize(); applyPadding(); } });
+                    resizeObs.observe($('flight-stage'));
+                }
+
+                map.on('load', () => {
+                    map.setTerrain({ source: 'dem', exaggeration });
+
+                    // Atmosfeer: echte sky/fog bestaat pas vanaf MapLibre v5. Is die er, dan gebruiken we hem; anders doet de CSS-waas (.flight-haze) het werk.
+                    if (typeof map.setSky === 'function') {
+                        try {
+                            const dark = baseStyle === 'dark';
+                            map.setSky({
+                                'sky-color': dark ? '#0b1020' : '#6fa8dc', 'sky-horizon-blend': 0.6,
+                                'horizon-color': dark ? '#1a2238' : '#d6e6f3', 'horizon-fog-blend': 0.8,
+                                'fog-color': dark ? '#141b30' : '#cfe0ef', 'fog-ground-blend': 0.55, 'atmosphere-blend': 0.8
+                            });
+                            nativeSky = true; $('flight-stage').classList.add('native-sky');
+                        } catch (e) { }
+                    }
+
+                    // Hillshade over alle kaarttypes (eigen DEM-bron), onder de routelijnen
+                    map.addLayer({
+                        id: 'hills', type: 'hillshade', source: 'dem-hs',
+                        paint: {
+                            'hillshade-exaggeration': HILL[baseStyle] || 0.4,
+                            'hillshade-shadow-color': '#0d1520', 'hillshade-highlight-color': '#fff6e0',
+                            'hillshade-accent-color': '#1f2b3a', 'hillshade-illumination-direction': 315
+                        }
+                    });
+
+                    const lay = { 'line-join': 'round', 'line-cap': 'round' };
+                    // Nog te rijden route (statisch): duidelijk wit met een donkere casing, ook zichtbaar op lichte wegen en velden
+                    map.addSource('flight-path', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: futureLine } } });
+                    map.addLayer({
+                        id: 'flight-path-shadow', type: 'line', source: 'flight-path', layout: lay,
+                        paint: { 'line-color': '#0b1020', 'line-width': 9.5, 'line-opacity': 0.5, 'line-blur': 0.8 }
+                    });
+                    map.addLayer({
+                        id: 'flight-path', type: 'line', source: 'flight-path', layout: lay,
+                        paint: { 'line-color': '#fff', 'line-width': 5.5, 'line-opacity': 0.85 }
+                    });
+                    // Gereden route: één donkere casing (1 doorlopende lijn) + gekleurde blokjes. Alle paint-waarden zijn statisch.
+                    map.addSource('flight-trail', { type: 'geojson', data: trailData(0) });
+                    map.addLayer({
+                        id: 'flight-trail-casing', type: 'line', source: 'flight-trail', layout: lay,
+                        filter: ['==', ['get', 'k'], 'casing'],
+                        paint: { 'line-color': '#080c14', 'line-opacity': 0.6, 'line-width': 10.5 }
+                    });
+                    map.addLayer({
+                        id: 'flight-trail', type: 'line', source: 'flight-trail', layout: lay,
+                        filter: ['==', ['get', 'k'], 'seg'],
+                        paint: { 'line-color': ['get', 'c'], 'line-width': 6.5 }
+                    });
+
+                    // Positiemarker: kleurt mee met de lijn, pijl wijst in rijrichting
+                    dotEl = document.createElement('div');
+                    dotEl.className = 'flight-dot';
+                    dotEl.style.cssText = 'position:absolute;left:0;top:0;will-change:transform;pointer-events:none;';
+                    dotEl.innerHTML = '<span class="flight-dot-pulse"></span><span class="flight-dot-core"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M12 3 20 20 12 16 4 20z" fill="#fff"/></svg></span>';
+                    map.getCanvasContainer().appendChild(dotEl);
+
+                    applyPadding();
+                    render(0, true);
+
+                    let started = false;
+                    const go = () => { if (started || !map) return; started = true; clearTimeout(introTimer); showLoader(false); play(); };
+                    map.once('idle', go);
+                    introTimer = setTimeout(go, 6000);
+                });
+            }
+
+            // ---------- Openen / sluiten ----------
+            function leave() { destroyMap(); const v = $('view-3d-flight'); if (v) v.classList.add('hidden'); }
+            function isOpen() { const v = $('view-3d-flight'); return !!v && !v.classList.contains('hidden'); }
+
+            window.toggle3DFlightMode = function () {
+                if (isOpen()) { leave(); if (window.switchTab) window.switchTab('analysis'); return; }
+                if (!currentRideData || !currentRideData.uiData || !currentRideData.uiData.latlngs || currentRideData.uiData.latlngs.length < 2) {
+                    if (window.showToast) window.showToast('Geen rit geladen voor 3D-vlucht.', 'error');
+                    return;
+                }
+                if (window.switchTab) window.switchTab('3d-flight');
+                else $('view-3d-flight').classList.remove('hidden');
+                const t = $('flight-title');
+                if (t) t.textContent = (currentRideData.fileName || 'Je rit') + ' – vlieg door je rit met terrein en hartslagzones';
+                requestAnimationFrame(initMap);
+            };
+            window.setFlightSpeed = function (s) {
+                const v = parseFloat(s) || 1;
+                speedSetting = SPEEDS.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
+                setSpeedUi();
+            };
+            window.toggleFlightPlay = function () { playing ? pause() : play(); };
+            window.flyToPrevPoint = function () { if (map) seek(dist - total * 0.05, true); };
+            window.flyToNextPoint = function () { if (map) seek(dist + total * 0.05, true); };
+            window.setFlightBaseStyle = function (k) {
+                if (!SKY[k]) k = 'sat';
+                baseStyle = k;
+                setBackgrounds();
+                if (!map || !map.getLayer('base-' + k)) return;
+                ['osm', 'sat', 'dark'].forEach(n => map.setLayoutProperty('base-' + n, 'visibility', n === k ? 'visible' : 'none'));
+                applyHillshade();
+            };
+
+            function bindControls() {
+                const slider = $('terrain-exaggeration');
+                if (slider) slider.addEventListener('input', e => {
+                    exaggeration = clamp(parseFloat(e.target.value) || 2.5, TERRAIN_MIN, TERRAIN_MAX);
+                    const lab = $('terrain-value'); if (lab) lab.textContent = 'x' + exaggeration;
+                    // setTerrain bouwt het terrein opnieuw op: maximaal één keer per frame, ook bij snel slepen
+                    if (map && !exagRaf) exagRaf = requestAnimationFrame(() => {
+                        exagRaf = 0;
+                        if (map && map.getSource('dem')) map.setTerrain({ source: 'dem', exaggeration });
+                    });
+                });
+                const scrub = $('flight-scrub');
+                if (scrub) {
+                    scrub.addEventListener('pointerdown', () => { scrubbing = true; });
+                    const end = () => { const was = scrubbing; scrubbing = false; if (was && map) { updateUi(true); pushTrail(true); } };
+                    scrub.addEventListener('pointerup', end);
+                    scrub.addEventListener('pointercancel', end);
+                    scrub.addEventListener('change', end);
+                    scrub.addEventListener('input', () => { if (map) seek(total * scrub.value / 1000); });
+                }
+                document.addEventListener('keydown', e => {
+                    if (!isOpen() || !map) return;
+                    const tag = (e.target && e.target.tagName) || '';
+                    if (/INPUT|SELECT|TEXTAREA/.test(tag) && e.target.type !== 'range') return;
+                    if (e.code === 'Space') { e.preventDefault(); window.toggleFlightPlay(); }
+                    else if (e.code === 'ArrowLeft') { e.preventDefault(); window.flyToPrevPoint(); }
+                    else if (e.code === 'ArrowRight') { e.preventDefault(); window.flyToNextPoint(); }
+                });
+                setSpeedUi(); setPlayUi();
+            }
+
+            window.addEventListener('load', () => {
+                bindControls();
+                const origSwitch = window.switchTab;
+                if (origSwitch) {
+                    window.switchTab = function (tabName) {
+                        if (tabName !== '3d-flight' && isOpen()) leave();
+                        return origSwitch.apply(this, arguments);
+                    };
+                }
+                const origToggle = window.togglePlayback;
+                window.togglePlayback = function () {
+                    const mode = $('playback-mode');
+                    if (mode && mode.value === '3d') return window.play3DFromAnalysis();
+                    return origToggle && origToggle.apply(this, arguments);
+                };
             });
-        }
 
-        // Handle resize once globally
-        window.addEventListener('resize', () => {
-            if (maplibreMap) {
-                maplibreMap.resize();
-                mobileMode = window.innerWidth < 768;
-                maplibreMap.setPitch(mobileMode ? 45 : 60);
-            }
-        });
-
-        function setupFlightControls() {
-            // Terrain exaggeration slider
-            const terrainSlider = document.getElementById('terrain-exaggeration');
-            if (terrainSlider && !terrainSlider.dataset.bound) {
-                terrainSlider.dataset.bound = "true";
-                terrainSlider.addEventListener('input', (e) => {
-                    terrainExaggeration = parseFloat(e.target.value);
-                    if (maplibreMap) {
-                        maplibreMap.setTerrain({ 'source': 'terrain', 'exaggeration': terrainExaggeration });
-                    }
-                });
-            }
-
-            // Mobile mode toggle
-            const mobileToggle = document.getElementById('mobile-mode');
-            if (mobileToggle && !mobileToggle.dataset.bound) {
-                mobileToggle.dataset.bound = "true";
-                mobileToggle.addEventListener('change', (e) => {
-                    mobileMode = e.target.checked;
-                    if (maplibreMap) {
-                        maplibreMap.setPitch(mobileMode ? 45 : 60);
-                    }
-                });
-            }
-        }
-
-        function renderFlightPath() {
-            if (!maplibreMap || !maplibreMap.getSource('flight-path')) return;
-
-            // Update path source
-            const latsLngs = currentRideData.uiData.latlngs.map(l => [l[1], l[0]]);
-            maplibreMap.getSource('flight-path').setData({
-                type: 'Feature',
-                geometry: {
-                    type: 'LineString',
-                    coordinates: latsLngs
-                }
-            });
-
-            // Update marker position based on current index
-            if (flightMarker && currentRideData.uiData.latlngs[Math.floor(flightIndex)]) {
-                const idx = Math.floor(flightIndex);
-                const lngLat = [currentRideData.uiData.latlngs[idx][1], currentRideData.uiData.latlngs[idx][0]];
-                flightMarker.setLngLat(lngLat);
-            }
-        }
-
-        function getHeartRateColor(hr, maxHr) {
-            const ratio = hr / maxHr || 0.5;
-            if (ratio < 0.6) return getThemeColor('--success', '#00E5A0'); // Zone 2 - green
-            if (ratio < 0.8) return getThemeColor('--primary', '#FC4C02'); // Zone 3 - orange
-            return getThemeColor('--danger', '#FF5A5F'); // Zone 4+ - red
-        }
-
-        function getElevationColor(elevation, maxElevation) {
-            const ratio = elevation / (maxElevation || 1000);
-            if (ratio < 0.3) return 'rgba(34, 197, 94, 0.8)'; // Green
-            if (ratio < 0.7) return getThemeColor('--primary', '#FC4C02'); // Orange
-            return 'rgba(239, 68, 68, 0.8)'; // Red
-        }
-
-        function computeLookAheadBearing(latlngs, index, windowSize = 5) {
-            if (index >= latlngs.length - 1) return lastBearing || 0;
-
-            // Get current and look-ahead points
-            const start = latlngs[index];
-            const end = latlngs[Math.min(index + windowSize, latlngs.length - 1)];
-
-            // Calculate bearing
-            const lat1 = start[0] * Math.PI / 180;
-            const lat2 = end[0] * Math.PI / 180;
-            const lonDiff = (end[1] - start[1]) * Math.PI / 180;
-
-            const x = Math.sin(lonDiff) * Math.cos(lat2);
-            const y = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(lonDiff);
-            let bearing = Math.atan2(x, y) * 180 / Math.PI;
-            bearing = (bearing + 360) % 360;
-
-            // Apply EMA smoothing with 360° wrap
-            if (lastBearing !== undefined) {
-                let diff = bearing - lastBearing;
-                // Normalize to -180..180
-                diff = ((diff + 180) % 360) - 180;
-                emaBearing = lastBearing + emaAlpha * diff;
-                // Keep within 0-360
-                emaBearing = ((emaBearing % 360) + 360) % 360;
-            } else {
-                emaBearing = bearing;
-            }
-            lastBearing = emaBearing;
-
-            return emaBearing;
-        }
-
-        function startPlayback() {
-            isFlightPlaying = true;
-            flightIndex = 0;
-            lastBearing = 0;
-            const btn = document.getElementById('flight-play-btn');
-            if (btn) btn.innerHTML = '⏸ Pauze';
-            animateFlight();
-        }
-
-        function toggleFlightPlay() {
-            isFlightPlaying = !isFlightPlaying;
-            const btn = document.getElementById('flight-play-btn');
-            if (btn) {
-                btn.innerHTML = isFlightPlaying ? '⏸ Pauze' : '▶ Speel';
-            }
-            if (isFlightPlaying) {
-                animateFlight();
-            } else {
-                // When pausing, ensure the marker stays at current position
-                if (flightMarker && currentRideData && currentRideData.uiData && currentRideData.uiData.latlngs) {
-                    const latlngs = currentRideData.uiData.latlngs;
-                    const idx = Math.min(Math.floor(flightIndex), latlngs.length - 1);
-                    if (latlngs[idx]) {
-                        flightMarker.setLngLat([latlngs[idx][1], latlngs[idx][0]]);
-                    }
-                }
-            }
-        }
-
-        function flyToPrevPoint() {
-            if (flightIndex > 0) {
-                flightIndex = Math.max(0, Math.floor(flightIndex) - 1);
-                flyToIndex(flightIndex);
-            }
-        }
-
-        function flyToNextPoint() {
-            if (flightIndex < currentRideData.uiData.latlngs.length - 1) {
-                flightIndex = Math.min(currentRideData.uiData.latlngs.length - 1, Math.floor(flightIndex) + 1);
-                flyToIndex(flightIndex);
-            }
-        }
-
-        function flyToIndex(index) {
-            flightIndex = index;
-            if (currentRideData.uiData.latlngs[index]) {
-                const lngLat = [currentRideData.uiData.latlngs[index][1], currentRideData.uiData.latlngs[index][0]];
-                if (flightMarker) flightMarker.setLngLat(lngLat);
-
-                // Smooth flyTo
-                maplibreMap.flyTo({
-                    center: lngLat,
-                    zoom: 16,
-                    pitch: mobileMode ? 45 : 60,
-                    bearing: computeLookAheadBearing(currentRideData.uiData.latlngs, index),
-                    duration: 1000
-                });
-                updateFlightHUD(index);
-            }
-        }
-
-        function setFlightSpeed(speed) {
-            flightSpeedSetting = parseFloat(speed);
-        }
-
-        function animateFlight() {
-            if (!isFlightPlaying || !currentRideData || !currentRideData.uiData || !maplibreMap) {
-                isFlightPlaying = false;
-                const btn = document.getElementById('flight-play-btn');
-                if (btn) btn.innerHTML = '▶ Speel';
-                return;
-            }
-
-            const latlngs = currentRideData.uiData.latlngs;
-            const totalPoints = latlngs.length;
-
-            // Move index based on speed
-            flightIndex += 0.5 * flightSpeedSetting;
-
-            // Loop or stop at end
-            if (flightIndex >= totalPoints - 1) {
-                flightIndex = 0;
-            }
-
-            const currentIdx = Math.floor(flightIndex);
-            if (currentIdx >= 0 && currentIdx < totalPoints) {
-                const lngLat = [latlngs[currentIdx][1], latlngs[currentIdx][0]];
-
-                // Update marker
-                if (flightMarker) {
-                    flightMarker.setLngLat(lngLat);
-                }
-
-                // Update camera position & bearing
-                const bearing = computeLookAheadBearing(latlngs, currentIdx);
-                maplibreMap.jumpTo({
-                    center: lngLat,
-                    bearing: bearing
-                });
-
-                // Update HUD
-                updateFlightHUD(currentIdx);
-
-                // Continue animation
-                if (isFlightPlaying) {
-                    requestAnimationFrame(animateFlight);
-                }
-            }
-        }
-
-        function updateFlightHUD(index) {
-            const ride = currentRideData;
-            if (!ride || !ride.uiData) return;
-
-            const latlngs = ride.uiData.latlngs;
-            const speeds = ride.uiData.speeds;
-            const elevations = ride.uiData.elevations;
-            const hrData = ride.summary.hrZones || { avgHr: 0, maxHr: 190 };
-            const maxHr = hrData.maxHr || 190;
-
-            if (index >= 0 && index < latlngs.length) {
-                // Speed
-                const speedEl = document.getElementById('flight-speed');
-                if (speedEl && speeds[index] !== undefined) {
-                    speedEl.innerText = speeds[index].toFixed(1);
-                }
-
-                // Heart rate
-                const hrEl = document.getElementById('flight-hr');
-                if (hrEl && ride.uiData.hr && ride.uiData.hr[index] !== undefined) {
-                    const currentHr = ride.uiData.hr[index];
-                    hrEl.innerText = currentHr;
-                    // Update color based on zone
-                    const ratio = currentHr / maxHr;
-                    if (ratio < 0.6) hrEl.style.color = 'var(--success)';
-                    else if (ratio < 0.8) hrEl.style.color = 'var(--primary)';
-                    else hrEl.style.color = 'var(--danger)';
-                }
-
-                // Elevation
-                const elevEl = document.getElementById('flight-elev');
-                if (elevEl && elevations[index] !== undefined) {
-                    elevEl.innerText = Math.round(elevations[index]);
-                }
-
-                // Update path color based on heart rate zone
-                updatePathColor(index, ride.uiData.hr && ride.uiData.hr[index] ? ride.uiData.hr[index] : 0, maxHr);
-            }
-        }
-
-        function updatePathColor(index, hr, maxHr) {
-            if (maplibreMap && maplibreMap.getLayer('flight-path')) {
-                const ratio = hr / (maxHr || 190);
-                let color;
-                if (ratio < 0.6) color = 'rgba(34, 197, 94, 0.9)';
-                else if (ratio < 0.8) color = 'rgba(252, 76, 2, 0.9)';
-                else color = 'rgba(239, 68, 68, 0.9)';
-
-                maplibreMap.setPaintProperty('flight-path', 'line-color', color);
-            }
-        }
-
-        // Initialize when a ride is opened
-        window.setup3DFlight = function () {
-            if (currentRideData && !maplibreMap) {
-                toggle3DFlightMode();
-            }
-        };
+            window.play3DFromAnalysis = function () {
+                if (window.resetPlayback) window.resetPlayback();
+                if (!isOpen()) window.toggle3DFlightMode();
+            };
+            window.setup3DFlight = function () { if (currentRideData && !isOpen()) window.toggle3DFlightMode(); };
+        })();
     </script>
 </body>
 

@@ -1063,47 +1063,6 @@ input[type=range]:focus { outline: none; }
     transform: translateX(20px);
 }
 
-/* 3D Flight HUD */
-.flight-hud {
-    position: absolute;
-    top: 20px; left: 20px;
-    display: flex; gap: 20px; align-items: center;
-    z-index: 100;
-    font-family: var(--font);
-}
-
-.flight-hud .stat-widget {
-    background: rgba(19, 26, 38, 0.8);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    padding: 8px 14px;
-    min-width: 80px;
-    text-align: center;
-}
-
-.flight-hud .stat-label {
-    font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 2px;
-}
-
-.flight-hud .stat-value {
-    font-size: 1.5rem; font-weight: 700; color: var(--text-main); letter-spacing: -0.02em;
-}
-
-.flight-hud .stat-value small {
-    font-size: 0.7rem; color: var(--text-muted);
-}
-
-.flight-marker {
-    width: 30px; height: 30px;
-    background: var(--primary);
-    border: 3px solid #fff;
-    border-radius: 50%;
-    box-shadow: 0 0 16px var(--primary-glow);
-    position: absolute;
-    z-index: 50;
-    transform: translate(-50%, -50%);
-}
-
 /* ==========================================================================
    11. HARDLOPEN & FIETSEN (tabs, kaarten, lijsten)
    ========================================================================== */
@@ -1473,3 +1432,90 @@ html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
 .af-actions { gap: 8px; }
 .af-z2 { color: var(--success); border-color: var(--success); }
 @media (max-width: 420px) { .af-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ===== 3D-vlucht: snelheidsknoppen op de kaart ===== */
+
+/* ==========================================================================
+   3D-VLUCHT
+   ========================================================================== */
+#view-3d-flight { overflow: hidden; }
+.flight-layout { height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 16px 24px 20px; box-sizing: border-box; }
+.flight-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 24px; }
+.flight-heading { min-width: 0; }
+.flight-heading h2 { margin: 0; }
+.flight-heading .sub-text { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+.flight-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; }
+.flight-opt { display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; color: var(--text-muted); }
+.flight-opt .input-select { width: auto; padding: 6px 10px; }
+.flight-opt input[type=range] { width: 120px; accent-color: var(--primary); }
+
+.flight-stage { --haze: #bcd4e8; position: relative; flex: 1; min-height: 300px; border-radius: var(--radius-md); overflow: hidden; background: #0b1020; border: 1px solid var(--border-color); isolation: isolate; }
+#maplibre-map { position: absolute; inset: 0; contain: layout paint; }
+#maplibre-map .maplibregl-ctrl-attrib { font-size: 10px; }
+
+/* Atmosferische waas aan de horizon (MapLibre 3.x heeft geen eigen sky/fog) */
+.flight-haze { position: absolute; inset: 0 0 auto 0; height: 46%; z-index: 2; pointer-events: none;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--haze) 92%, transparent) 0%, color-mix(in srgb, var(--haze) 55%, transparent) 22%, color-mix(in srgb, var(--haze) 18%, transparent) 60%, transparent 100%); }
+.flight-stage.native-sky .flight-haze { opacity: 0.25; }
+
+/* Glassmorphism: HUD, legenda en controlebalk */
+.flight-hud, .flight-legend, .flight-controls { color: #fff; }
+.flight-hud { position: absolute; top: 12px; left: 12px; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; max-width: calc(100% - 24px); }
+.flight-hud-item { display: grid; grid-template-columns: auto auto; column-gap: 4px; align-items: baseline; min-width: 84px; padding: 7px 12px 8px; border-radius: 12px; background: rgba(11, 15, 23, 0.72); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); }
+.flight-hud-item span { grid-column: 1 / -1; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
+.flight-hud-item strong { font-size: 1.4rem; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; min-width: 2.2ch; }
+.flight-hud-item small { font-size: 0.7rem; opacity: 0.7; }
+#flight-hr-box[data-zone="z1"] strong { color: #22c55e; }
+#flight-hr-box[data-zone="z2"] strong { color: #FF7A3D; }
+#flight-hr-box[data-zone="z3"] strong { color: #ff5a5f; }
+#flight-grade-box[data-trend="up"] strong { color: #FF7A3D; }
+#flight-grade-box[data-trend="down"] strong { color: #5eb0ff; }
+
+.flight-legend { position: absolute; top: 12px; right: 12px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 12px; background: rgba(11, 15, 23, 0.72); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 0.7rem; pointer-events: none; }
+.flight-legend span { text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; }
+.flight-legend small { opacity: 0.7; font-size: 0.65rem; }
+.flight-legend i { display: block; width: 70px; height: 6px; border-radius: 3px; }
+
+.flight-controls { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); border-radius: 16px; background: rgba(11, 15, 23, 0.76); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3); }
+
+/* Hoogteprofiel = tijdlijn: klik of sleep om te spoelen */
+.flight-profile { position: relative; height: 56px; border-radius: 10px; overflow: hidden; background: rgba(255, 255, 255, 0.05); }
+.flight-profile svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#flight-prof-head { filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.6)); }
+.flight-dist { position: absolute; top: 5px; right: 8px; font-size: 0.7rem; font-variant-numeric: tabular-nums; opacity: 0.85; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7); pointer-events: none; }
+#flight-scrub { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; touch-action: none; }
+.flight-profile:focus-within { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 1px; }
+
+.flight-buttons-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.flight-transport { display: flex; align-items: center; gap: 6px; }
+.flight-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.12); color: #fff; cursor: pointer; transition: background var(--transition-fast), transform var(--transition-fast); }
+.flight-icon-btn:hover { background: rgba(255, 255, 255, 0.22); }
+.flight-icon-btn:active { transform: scale(0.94); }
+.flight-icon-btn.flight-play { width: 46px; height: 46px; background: #FC5200; }
+.flight-icon-btn.flight-play:hover { background: #ff6a22; }
+.flight-chips { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); }
+.flight-chips button { border: 0; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 0.8125rem; font-weight: 600; color: #fff; background: transparent; cursor: pointer; transition: background var(--transition-fast); }
+.flight-chips button:hover { background: rgba(255, 255, 255, 0.18); }
+.flight-chips button.active { background: #FC5200; }
+
+/* Positiemarker: pulserende ring + pijl in rijrichting, kleur volgt de lijn */
+.flight-dot { --dot: #FC5200; will-change: transform; position: relative; width: 26px; height: 26px; pointer-events: none; }
+.flight-dot-core { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--dot); border: 2.5px solid #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55); transition: background 0.4s ease; }
+.flight-dot-core svg { display: block; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.4)); }
+.flight-dot-pulse { position: absolute; inset: -2px; border-radius: 50%; background: var(--dot); opacity: 0.45; animation: flightPulse 1.8s ease-out infinite; }
+@keyframes flightPulse { from { transform: scale(1); opacity: 0.45; } to { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .flight-dot-pulse { animation: none; opacity: 0.25; } }
+
+@media (max-width: 768px) {
+    .flight-layout { padding: 10px 12px 12px; gap: 8px; }
+    .flight-heading .sub-text { display: none; }
+    .flight-opt input[type=range] { width: 90px; }
+    .flight-hud { top: 8px; left: 8px; gap: 6px; }
+    .flight-hud-item { min-width: 62px; padding: 5px 9px 6px; }
+    .flight-hud-item strong { font-size: 1.1rem; }
+    .flight-legend { top: auto; right: 8px; bottom: 150px; padding: 5px 9px; }
+    .flight-legend i { width: 48px; }
+    .flight-controls { left: 8px; right: 8px; bottom: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
+    .flight-profile { height: 44px; }
+    .flight-buttons-row { justify-content: center; }
+}
