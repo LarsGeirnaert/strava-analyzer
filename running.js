@@ -671,50 +671,9 @@
             });
         }
 
-        // --- Lijst met runs ---
+        // --- Lijst met runs: ALLE runs (ook zonder hartslag), kaarten + filters staan in activity-feed.js ---
         const listEl = document.getElementById('run-list');
-        listEl.innerHTML = '';
-        const listFrag = document.createDocumentFragment();
-        if (!runs.length) {
-            listEl.innerHTML = '<div class="empty-state">Nog geen runs.</div>';
-        } else {
-            runs.slice(0, 50).forEach(a => {
-                const s = a.summary;
-                const share = z2Share(a);
-                const v = s.z2Run;
-                const load = loadOf(a);
-                const chips = [
-                    new Date(s.rideDate).toLocaleDateString('nl-NL'),
-                    fmtDuration(s.durationSec),
-                    s.avgHr ? `♥ ${s.avgHr} (max ${s.maxHr})` : null,
-                    share !== null ? `${Math.round(share)}% in Z1–2` : null,
-                    load !== null ? `Belasting ${load}` : null
-                ].filter(Boolean).map(x => `<span class="run-chip">${x}</span>`).join('');
-                const div = document.createElement('div');
-                div.className = 'dash-list-item run-item clickable';
-                div.innerHTML = `
-                    <div class="run-item-top">
-                        <strong class="run-item-title">${escapeHtml(a.fileName)}</strong>
-                        <div class="run-row-right">
-                            <strong class="run-row-main">${parseFloat(s.distanceKm).toFixed(2)} km</strong>
-                            <small class="sub-text">${window.fmtSpeed(s.avgSpeed, 'run')}</small>
-                        </div>
-                    </div>
-                    <div class="run-chips">${chips}</div>
-                    <div class="run-item-actions">
-                        <button type="button" class="btn-secondary btn-small z2-btn ${v === true ? 'is-yes' : ''}" data-v="1">Zone 2</button>
-                        <button type="button" class="btn-secondary btn-small z2-btn ${v === false ? 'is-no' : ''}" data-v="0">Geen zone 2</button>
-                        <button type="button" class="btn-secondary btn-small" onclick="window.forceResyncRun('${a.id}')">Synchroniseren</button>
-                    </div>`;
-                div.addEventListener('click', () => { window.switchTab('analysis'); window.openRide(a); });
-                div.querySelectorAll('.z2-btn').forEach(b => b.addEventListener('click', e => {
-                    e.stopPropagation();
-                    window.setZone2Label(a.id, b.dataset.v === '1');
-                }));
-                listFrag.appendChild(div);
-            });
-            listEl.appendChild(listFrag);
-        }
+        if (window.ActivityFeed) window.ActivityFeed.render(listEl, runs, 'run');
 
         try { renderRunExtras(runs, wk, !(opts && opts.keepInputs)); } catch (e) { console.error('Extra\'s renderen mislukt', e); }
 

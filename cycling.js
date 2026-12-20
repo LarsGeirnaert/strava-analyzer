@@ -107,7 +107,7 @@
             () => renderZoneWeeks(weeks),
             () => renderLoad(weeks),
             () => renderSuggest(hrRides),
-            () => renderList(hrRides)
+            () => renderList(rides)
         ].forEach(f => { try { f(); } catch (e) { console.error('Fiets-weergave:', e); } });
     };
 
@@ -342,41 +342,9 @@
         window.updateCyclingView({ keepInputs: true });
     };
 
-    // ---------- Lijst met ritten ----------
-    function renderList(hrRides) {
-        const box = el('cyc-list');
-        if (!box) return;
-        box.innerHTML = '';
-        if (!hrRides.length) { box.innerHTML = '<div class="empty-state">Nog geen fietsritten met hartslag. Upload een GPX met hartslagdata.</div>'; return; }
-        hrRides.slice(0, 50).forEach(a => {
-            const s = a.summary, share = z2Share(a), v = s.z2Run, load = loadOf(a);
-            const chips = [
-                new Date(s.rideDate).toLocaleDateString('nl-NL'),
-                fmtDuration(s.durationSec),
-                parseFloat(s.avgSpeed) > 0 ? `${parseFloat(s.avgSpeed).toFixed(1)} km/u` : null,
-                s.avgHr ? `♥ ${s.avgHr} (max ${s.maxHr})` : null,
-                share !== null ? `${Math.round(share)}% in Z1–2` : null,
-                load !== null ? `Belasting ${load}` : null
-            ].filter(Boolean).map(x => `<span class="run-chip">${x}</span>`).join('');
-            const div = document.createElement('div');
-            div.className = 'dash-list-item run-item clickable';
-            div.innerHTML = `
-                <div class="run-item-top">
-                    <strong class="run-item-title">${esc(a.fileName)}</strong>
-                    <div class="run-row-right"><strong class="run-row-main">${parseFloat(s.distanceKm).toFixed(1)} km</strong></div>
-                </div>
-                <div class="run-chips">${chips}</div>
-                <div class="run-item-actions">
-                    <button type="button" class="btn-secondary btn-small z2-btn ${v === true ? 'is-yes' : ''}" data-v="1">Zone 2</button>
-                    <button type="button" class="btn-secondary btn-small z2-btn ${v === false ? 'is-no' : ''}" data-v="0">Geen zone 2</button>
-                </div>`;
-            div.addEventListener('click', () => { window.switchTab('analysis'); window.openRide(a); });
-            div.querySelectorAll('.z2-btn').forEach(b => b.addEventListener('click', e => {
-                e.stopPropagation();
-                window.setZone2Label(a.id, b.dataset.v === '1', a);
-            }));
-            box.appendChild(div);
-        });
+    // ---------- Lijst met ritten: ALLE ritten (ook zonder hartslag), kaarten + filters in activity-feed.js ----------
+    function renderList(rides) {
+        if (window.ActivityFeed) window.ActivityFeed.render(el('cyc-list'), rides, 'ride');
     }
 
     window.openHrSettings = function () {

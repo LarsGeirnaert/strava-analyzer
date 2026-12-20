@@ -17,10 +17,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.css" />
     <link rel="stylesheet" href="style.css">
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.js"></script>
 
     <script>
         // Laad het thema voordat de pagina rendert (voorkomt witte flits)
@@ -1142,7 +1144,7 @@
                                 rit nog aanpassen.</p>
                         </div>
                         <div class="run-card">
-                            <h3>Mijn ritten met hartslag</h3>
+                            <h3>Mijn ritten</h3>
                             <div id="cyc-list" class="dashboard-list"></div>
                         </div>
                     </div>
@@ -1442,6 +1444,7 @@
     <script src="app.js"></script>
     <script src="running.js"></script>
     <script src="cycling.js"></script>
+    <script src="activity-feed.js"></script>
 
     <!-- Render Lucide Icons -->
     <script>
@@ -1449,8 +1452,11 @@
     </script>
 
     <!-- MapLibre GL JS -->
-    <script src="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.js"></script>
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.7.0/dist/maplibre-gl.css" />
+    <script>
+        // Direct toewijzen zodra geladen
+        window.maplibre = window.maplibregl;
+    </script>
+
 
     <!-- PWA Service Worker Registratie -->
     <script>
@@ -1522,7 +1528,12 @@
             const primaryColor = getThemeColor('--primary', '#FC4C02');
 
             // Create MapLibre map
-            maplibreMap = new maplibre.Map({
+            const MapClass = window.maplibre && window.maplibre.Map;
+            if (!MapClass) {
+                if (window.showToast) window.showToast("MapLibre bibliotheek is nog niet geladen.", "error");
+                return;
+            }
+            maplibreMap = new MapClass({
                 container: 'maplibre-map',
                 style: {
                     "version": 8,
@@ -1605,10 +1616,15 @@
                 });
 
                 // Add flight marker
+                const MarkerClass = window.maplibre && window.maplibre.Marker;
+                if (!MarkerClass) {
+                    console.error("MapLibre Marker class not available");
+                    return;
+                }
                 const markerEl = document.createElement('div');
                 markerEl.className = 'flight-marker';
                 markerEl.innerHTML = `<div style="width: 20px; height: 20px; background: ${primaryColor}; border-radius: 50%; box-shadow: 0 0 12px var(--primary-glow);"></div>`;
-                flightMarker = new maplibre.Marker(markerEl)
+                flightMarker = new MarkerClass(markerEl)
                     .setLngLat([currentRideData.uiData.latlngs[0][1], currentRideData.uiData.latlngs[0][0]])
                     .addTo(maplibreMap);
 
