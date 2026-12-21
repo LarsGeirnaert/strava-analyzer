@@ -1391,7 +1391,13 @@
                             onclick="toggleFlightCinematic()">Sluiten (Esc)</button>
                         <div id="flight-center-icon" class="flight-center-icon" aria-hidden="true"></div>
 
-                        <div class="flight-hud">
+                        <div class="flight-hud" id="flight-hud">
+                            <div class="flight-hud-item hidden" id="flight-wind-box" data-wind="side">
+                                <span>Wind</span><svg id="flight-wind-arrow" viewBox="0 0 24 24" width="20" height="20"
+                                    aria-hidden="true">
+                                    <path fill="currentColor" d="M12 2l7 9h-4.5v11h-5V11H5z" />
+                                </svg><strong id="flight-wind">0</strong><small>km/u</small>
+                            </div>
                             <div class="flight-hud-item"><span>Snelheid</span><strong
                                     id="flight-speed">0</strong><small>km/u</small></div>
                             <div class="flight-hud-item" id="flight-elev-box"><span>Hoogte</span><strong
@@ -1896,7 +1902,22 @@
             }
 
             // Alle DOM-tekst, slider en profiel in één gedoseerde (~12 Hz) update; alleen schrijven als de waarde echt verandert
+            // Pijl wijst waar de wind naartoe waait op het scherm; kleur volgt je rijrichting (ook in 360°)
+            function updateWind() {
+                const box = $('flight-wind-box');
+                if (!box) return;
+                const wx = window.currentRideWeather;
+                const has = !!(wx && Number.isFinite(wx.wind) && Number.isFinite(wx.windDir));
+                box.classList.toggle('hidden', !has);
+                if (!has || !map || !cam) return;
+                const to = wx.windDir + 180;
+                const along = Math.cos((to - cam.arrow) * Math.PI / 180);
+                box.dataset.wind = along > 0.5 ? 'tail' : along < -0.5 ? 'head' : 'side';
+                $('flight-wind-arrow').style.transform = 'rotate(' + (to - map.getBearing()).toFixed(1) + 'deg)';
+                $('flight-wind').textContent = Math.round(wx.wind);
+            }
             function updateUi(force) {
+                if (force || performance.now() - uiTs >= UI_MS) updateWind();
                 if (!els.speed || !ui) return;
                 const now = performance.now();
                 if (!force && now - uiTs < UI_MS) return;
@@ -2633,6 +2654,7 @@
                     pixelRatio: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
                 });
                 const glMap = map;
+                glMap.on('rotate', () => { if (!playing) updateWind(); });     // 360° slepen tijdens pauze
                 glMap.getCanvas().addEventListener('webglcontextlost', e => {
                     e.preventDefault();
                     if (map !== glMap) return;                 // bv. bij het bewust sluiten van de kaart

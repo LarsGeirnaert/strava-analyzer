@@ -1585,3 +1585,9 @@ body.flight-cinematic #net-status { display: none; }
 #view-3d-flight, #view-3d-flight * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 #flight-prof-head { display: none; }
 .flight-playhead { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 4px rgba(0,0,0,.6); pointer-events: none; will-change: transform; }
+
+#flight-wind-box.hidden { display: none; }
+#flight-wind-box svg { align-self: center; color: #e5e7eb; }
+#flight-wind-box[data-wind="tail"] svg { color: #4ade80; }
+#flight-wind-box[data-wind="head"] svg { color: #fb7143; }
+#flight-wind-box { grid-template-columns: auto auto auto; }

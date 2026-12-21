@@ -249,7 +249,7 @@
         // Zonder echte tijdstempels (de parser verzint ze dan vanaf 'nu') is er geen historisch weer te koppelen
         if (Math.abs(Date.now() - t0) < 120000 && (t1 - t0) <= (ll.length + 2) * 1000) return null;
         const mid = ll[Math.floor(ll.length / 2)];
-        const key = `wx1:${t0.toISOString().slice(0, 13)}:${mid[0].toFixed(2)},${mid[1].toFixed(2)}:${Math.round((t1 - t0) / 3600000)}`;
+        const key = `wx2:${t0.toISOString().slice(0, 13)}:${mid[0].toFixed(2)},${mid[1].toFixed(2)}:${Math.round((t1 - t0) / 3600000)}`;
         const cache = window.AppCache;
         if (cache) { const c = await cache.get('weather', key); if (c && c.v === 1) return c; }
         if (weatherJobs.has(key)) return weatherJobs.get(key);
@@ -260,7 +260,8 @@
             const url = `${base}?latitude=${mid[0].toFixed(4)}&longitude=${mid[1].toFixed(4)}` +
                 `&start_date=${t0.toISOString().slice(0, 10)}&end_date=${t1.toISOString().slice(0, 10)}` +
                 `&hourly=temperature_2m,apparent_temperature,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code` +
-                `&wind_speed_unit=kmh&timezone=GMT`;
+                `&wind_speed_unit=kmh&timezone=GMT` +
+                (base.includes('archive-api') ? '&models=era5_seamless' : '');
             const ctrl = new AbortController();
             const to = setTimeout(() => ctrl.abort(), 12000);
             try {
@@ -305,6 +306,10 @@
             }
         }
         if (!cnt) return null;
+        // Temperatuurbereik over alle uren van de rit, ook pauzes
+        const h0 = at(0), h1 = at(n - 1);
+        const temps = (h0 != null && h1 != null ? H.temperature_2m.slice(h0, h1 + 1) : []).filter(v => v != null);
+        if (!temps.length) temps.push(sT / cnt);
         let precip = 0;
         hoursSeen.forEach(hi => { precip += hv(H.precipitation, hi) || 0; });
         // Dominante weercode: de zwaarste die minstens 25% van de tijd voorkwam
@@ -312,7 +317,7 @@
         Object.keys(codes).map(Number).sort((a, b) => b - a).forEach(c => { if (code == null && codes[c] / cnt >= 0.25) code = c; });
         if (code == null) code = +Object.keys(codes).sort((a, b) => codes[b] - codes[a])[0];
         return {
-            v: 1, temp: +(sT / cnt).toFixed(1), feels: +(sF / cnt).toFixed(1), wind: +(sW / cnt).toFixed(1), gust: Math.round(gMax),
+            v: 1, temp: +(sT / cnt).toFixed(1), feels: +(sF / cnt).toFixed(1), tempMin: Math.min(...temps), tempMax: Math.max(...temps), wind: +(sW / cnt).toFixed(1), gust: Math.round(gMax),
             windDir: Math.round((Math.atan2(vx, vy) / rad + 360) % 360), tail: tailN ? +(tail / tailN).toFixed(1) : null,
             precip: +precip.toFixed(1), code
         };
@@ -326,12 +331,12 @@
             : (wx.tail > 0 ? `Gemiddeld ${nl1(wx.tail)} km/u rugwind` : `Gemiddeld ${nl1(-wx.tail)} km/u tegenwind`));
         body.innerHTML = `
             <div class="ax-wx">
-                <div class="ax-wide"><small>${esc(desc)}</small><strong>${icon} ${nl1(wx.temp)}°C</strong> <small style="display:inline">voelt als ${nl1(wx.feels, 0)}°</small></div>
+                <div class="ax-wide"><small>${esc(desc)}</small><strong>${icon} ${nl1(wx.temp)}°C</strong> <small style="display:inline">· ${Math.round(wx.tempMin)}°–${Math.round(wx.tempMax)}°C ·</small> <small style="display:inline">voelt als ${nl1(wx.feels, 0)}°</small></div>
                 <div><small>Wind</small><strong>${nl1(wx.wind, 0)} km/u</strong><small>uit ${compass(wx.windDir)} (${wx.windDir}°)</small></div>
                 <div><small>Windstoten</small><strong>${wx.gust} km/u</strong><small>${wx.precip > 0 ? nl1(wx.precip) + ' mm neerslag' : 'droog'}</small></div>
                 ${tailTxt ? `<div class="ax-wide"><small>${esc(tailTxt)}</small></div>` : ''}
             </div>
-            <small class="sub-text">Bron: Open-Meteo (uurgegevens op het midden van je route).</small>`;
+            <small class="sub-text">Bron: Open-Meteo (modelschatting per uur op het midden van je route).</small>`;
         box.classList.remove('hidden');
         return true;
     }
@@ -340,6 +345,7 @@
     function refresh(d) {
         if (!d || !d.summary || !d.uiData) return;
         const s = d.summary;
+        if (shownFor !== d) window.currentRideWeather = null;
         // Soort veranderd (fiets <-> run)? Dan zijn de tempo-zones van het andere type
         if (window.AnalysisCore && (!s.paceZones || s.paceZones.kind !== (isRun(d) ? 'run' : 'ride'))) {
             s.paceZones = window.AnalysisCore.computePaceZones(d.uiData.speeds, d.uiData.times, isRun(d));
@@ -356,6 +362,7 @@
         side.classList.toggle('hidden', !(a || b));
         loadWeather(d).then(wx => {
             if (typeof currentRideData === 'undefined' || currentRideData !== d) return;
+            window.currentRideWeather = wx;
             const w = renderWeather(d, wx);
             side.classList.toggle('hidden', !(a || b || w));
         }).catch(() => { /* weer is optioneel */ });
