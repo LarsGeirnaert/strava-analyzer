@@ -1590,14 +1590,14 @@
             const CAM_POS_TAU = 1 / CAM_POS_LAMBDA, CAM_BEARING_TAU = 1 / CAM_BEARING_LAMBDA, CAM_PITCH_TAU = 2.0, ARROW_TAU = 0.3;
             const EASE_MS = 450;                  // vloeiende camerasprong bij klikken/scrubben (nooit tijdens playback)
             const MAX_TURN_DPS = 30, MAX_PITCH_DPS = 4;   // maximale draai-/kantelsnelheid (graden per seconde)
-            const DT_MAX = 0.05;                  // max. 50 ms per stap: bij een hapering schuift de tijd niet door
+            const DT_MAX = 0.25;                  // echte dt, ook bij framedrops; begrensd na bv. een tabwissel
             const LOOK_MIN = 250, LOOK_MAX = 400; // look-ahead (m) voor de bearing
             const GRADE_WIN_M = 80;               // helling over een afstandsvenster van ±80 m (HUD en kleuren)
             const GRADE_UI_TAU = 0.7, ELEV_UI_TAU = 0.4;   // low-pass op de getoonde helling/hoogte (seconden)
             const TERRAIN_MIN = 1, TERRAIN_MAX = 5;
             const UI_MS = 80;                     // HUD-tekst, slider, profiel: ~12 Hz
             const TRAIL_MS = 90;                  // gereden lijn bijwerken: ~11 Hz (marker + camera blijven 60 fps)
-            const MAX_PIXEL_RATIO = 2;            // 3x-schermen renderen anders 2,25x meer pixels voor nauwelijks winst
+            const MAX_PIXEL_RATIO = 1.5;          // ~44% minder pixels dan 2x
             const DEM_MAXZOOM = 14;               // terrein-DEM (bronresolutie is toch ~10-30 m)
             const GRID_MIN_STEP = 5, GRID_MAX_PTS = 9000;     // uniform afstandsraster langs de route
             const SMOOTH_PATH_M = 8, SMOOTH_CAM_M = 70, SMOOTH_ELEV_M = 50;
@@ -1902,6 +1902,7 @@
                 if (!force && now - uiTs < UI_MS) return;
                 const dtUi = Math.min(0.5, Math.max(0.001, (now - (uiTs || now - UI_MS)) / 1000));
                 uiTs = now;
+                if (headEl) profW = headEl.parentNode.clientWidth;
                 const p = total ? dist / total : 0;
                 if (els.scrub && !scrubbing) {
                     const v = Math.round(p * 1000);
@@ -1941,35 +1942,57 @@
             // Waarom geen line-gradient + setPaintProperty: in MapLibre 3.6.2 maakt elke paint-wijziging het hele
             // terrein-cache ongeldig (alle tegels opnieuw naar textuur renderen) en wordt de gradient per tegel
             // met slechts 256 texels over de héle route opnieuw berekend. Daarom: kleurblokjes als GeoJSON, gedoseerd bijgewerkt.
-            function trailData(d) {
-                const feats = [];
-                if (d > 0.5) {
-                    const iEnd = Math.min(nGrid - 1, Math.floor(d / step));
-                    const cs = gCoords.slice(0, iEnd + 1);
-                    cs.push(posLL(d));
-                    feats.push({ type: 'Feature', properties: { k: 'casing' }, geometry: { type: 'LineString', coordinates: cs } });
-                    const kDone = Math.min(nBlocks, Math.floor(d / total * nBlocks));
-                    for (let i = 0; i < kDone; i++) feats.push(blockFeats[i]);
-                    if (kDone < nBlocks) {
-                        const d0 = total * kDone / nBlocks;
-                        if (d - d0 > 0.3) feats.push({ type: 'Feature', properties: { k: 'seg', c: blockCols[kDone] }, geometry: { type: 'LineString', coordinates: lineBetween(d0, d) } });
-                    }
-                }
-                return { type: 'FeatureCollection', features: feats };
+            // Gereden route op een eigen 2D-canvas: geen setData() meer tijdens playback, dus MapLibre
+            // hoeft het terrein niet telkens opnieuw te tekenen. Wordt na elk kaartframe getekend.
+            let trailCv = null, viewW = 0, viewH = 0, profW = 0, headEl = null;
+            function pushTrail() { if (map) map.triggerRepaint(); }
+            function drawTrail() {
+                if (!trailCv || !cam || !viewW) return;
+                const r = Math.min(window.devicePixelRatio || 1, 1.5);
+                const w = Math.round(viewW * r), h = Math.round(viewH * r);
+                if (trailCv.width !== w || trailCv.height !== h) { trailCv.width = w; trailCv.height = h; }
+                const g = trailCv.getContext('2d');
+                g.setTransform(r, 0, 0, r, 0, 0);
+                g.clearRect(0, 0, viewW, viewH);
+                if (dist <= 0.5) return;
+                const c = map.getCenter(), z = map.getZoom(), br = map.getBearing() * Math.PI / 180;
+                const kx = 111320 * Math.cos(c.lat * Math.PI / 180), ky = 110540;
+                const mpp = 78271.5 * Math.cos(c.lat * Math.PI / 180) / Math.pow(2, z);
+                const behind = -1.2 * viewH * mpp * Math.sin(map.getPitch() * Math.PI / 180);   // achter de camera: niet projecteren
+                const back = 3000 * Math.pow(2, Math.max(0, 15.2 - z));
+                const from = Math.max(0, dist - back), stride = Math.max(1, Math.ceil((dist - from) / step / 500));
+                const runs = [];
+                let run = null, prev = null;
+                const add = (ll, d) => {
+                    if ((ll[0] - c.lng) * kx * Math.sin(br) + (ll[1] - c.lat) * ky * Math.cos(br) < behind) { run = prev = null; return; }
+                    const p = map.project(ll);
+                    const col = blockCols[Math.min(nBlocks - 1, Math.floor(d / total * nBlocks))];
+                    if (!run || run.col !== col) { run = { col, pts: prev ? [prev] : [] }; runs.push(run); }
+                    run.pts.push(p); prev = p;
+                };
+                add(posLL(from), from);
+                for (let i = Math.ceil(from / step / stride) * stride; i < nGrid && i * step < dist; i += stride) add(gCoords[i], i * step);
+                add(posLL(dist), dist);
+                g.lineJoin = g.lineCap = 'round';
+                const stroke = (pts, width, col, alpha) => {
+                    g.beginPath();
+                    pts.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y));
+                    g.lineWidth = width; g.strokeStyle = col; g.globalAlpha = alpha; g.stroke();
+                };
+                runs.forEach(o => stroke(o.pts, 17, o.col, 0.22));       // glow (goedkoper dan shadowBlur)
+                runs.forEach(o => stroke(o.pts, 9.5, '#080c14', 0.55));
+                runs.forEach(o => stroke(o.pts, 6, o.col, 1));
+                g.globalAlpha = 1;
             }
-            function pushTrail(force) {
-                if (!map) return;
-                const src = map.getSource('flight-trail');
-                if (!src) return;
-                const now = performance.now();
-                if (!force && now - lastTrailTs < TRAIL_MS) {
-                    trailDirty = true;
-                    if (!trailTimer) trailTimer = setTimeout(() => { trailTimer = null; if (trailDirty) pushTrail(true); }, TRAIL_MS);
-                    return;
+            function moveHead() {
+                if (!headEl || !headEl.isConnected) {
+                    const box = document.querySelector('.flight-profile');
+                    if (!box) return;
+                    headEl = box.querySelector('.flight-playhead') || box.appendChild(document.createElement('i'));
+                    headEl.className = 'flight-playhead';
+                    profW = box.clientWidth;
                 }
-                if (!force && Math.abs(dist - lastTrailDist) < 2) return;     // minder dan 2 m: niets te tekenen
-                lastTrailTs = now; trailDirty = false; lastTrailDist = dist;
-                src.setData(trailData(dist));
+                headEl.style.transform = 'translate3d(' + (total ? dist / total * profW : 0).toFixed(2) + 'px,0,0)';
             }
 
             // Positiemarker: eigen DOM-element i.p.v. maplibregl.Marker. Die doet bij 3D-terrein elke 100 ms een
@@ -1977,6 +2000,7 @@
             // precies na het tekenen van elk kaartframe zodat marker en kaart nooit een frame uit elkaar lopen.
             function placeDot() {
                 if (!map || !dotEl || !dotState) return;
+                drawTrail();
                 const p = map.project([dotState.lng, dotState.lat]);
                 dotEl.style.transform = 'translate(' + p.x.toFixed(2) + 'px,' + p.y.toFixed(2) + 'px) translate(-50%,-50%) rotateX(' +
                     map.getPitch().toFixed(2) + 'deg) rotateZ(' + (dotState.arrow - map.getBearing()).toFixed(2) + 'deg)';
@@ -2170,7 +2194,7 @@
             }
             function placeExtras() {
                 if (!map || (!pois.length && !ghostEl)) return;
-                const c = map.getContainer(), cw = c.clientWidth, ch = c.clientHeight;
+                const cw = viewW, ch = viewH;   // gecachet: geen layout-read per frame
                 for (let i = 0; i < pois.length; i++) {
                     const o = pois[i], p = inView(o.lng, o.lat, cw, ch, POI_FAR_M);
                     if (p) o.el.style.transform = 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) translate(-50%,-100%)';
@@ -2434,7 +2458,7 @@
                 } else if (nowMs >= easeUntil) {
                     map.jumpTo({ center: [vLng, vLat], bearing: vBear, pitch: vPitch, zoom: zoomCur });   // playback: precies 1 jumpTo per frame
                 }
-                pushTrail(false);
+                moveHead();
                 updateUi(snap && !scrubbing);
             }
 
@@ -2483,7 +2507,7 @@
                 if (exagRaf) { cancelAnimationFrame(exagRaf); exagRaf = 0; }
                 if (resizeObs) { resizeObs.disconnect(); resizeObs = null; }
                 if (dotEl && dotEl.parentNode) dotEl.parentNode.removeChild(dotEl);
-                dotEl = null; dotState = null;
+                dotEl = null; dotState = null; trailCv = null;
                 if (map) { map.remove(); map = null; }
                 cam = null; lastZone = ''; lastDotColor = ''; lastX = ''; lastScrub = -1; gradeDisp = null; elevDisp = null;
                 lastTrailTs = 0; lastTrailDist = -1; trailDirty = false; uiTs = 0; nativeSky = false; easeUntil = 0;
@@ -2492,6 +2516,8 @@
             function applyPadding() {
                 if (!map || typeof map.setPadding !== 'function') return;
                 const h = map.getContainer().clientHeight;
+                viewW = map.getContainer().clientWidth; viewH = h;
+                const pb = document.querySelector('.flight-profile'); if (pb) profW = pb.clientWidth;
                 try { map.setPadding({ top: viewMode === 'orbit' ? 0 : Math.round(h * 0.12), bottom: 0, left: 0, right: 0 }); } catch (e) { }
             }
             function applyHillshade() {
@@ -2549,7 +2575,7 @@
                     },
                     center: [gLng[0], gLat[0]],
                     zoom: ZOOM, pitch: PITCH_BASE, maxPitch: 75, bearing: 0,
-                    fadeDuration: 0, antialias: true, attributionControl: false,
+                    fadeDuration: 0, antialias: (window.devicePixelRatio || 1) < 1.5, attributionControl: false,
                     maxTileCacheSize: 512,          // meer tegels in het geheugen: minder herladen na terugspoelen/scrubben
                     refreshExpiredTiles: false, renderWorldCopies: false,
                     pixelRatio: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
@@ -2601,24 +2627,15 @@
                     map.addSource('flight-path', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: futureLine } } });
                     map.addLayer({
                         id: 'flight-path-shadow', type: 'line', source: 'flight-path', layout: lay,
-                        paint: { 'line-color': '#0b1020', 'line-width': 9.5, 'line-opacity': 0.5, 'line-blur': 0.8 }
+                        paint: { 'line-color': '#0b1020', 'line-width': 7.5, 'line-opacity': 0.3, 'line-blur': 0.8 }
                     });
                     map.addLayer({
                         id: 'flight-path', type: 'line', source: 'flight-path', layout: lay,
-                        paint: { 'line-color': '#fff', 'line-width': 5.5, 'line-opacity': 0.85 }
+                        paint: { 'line-color': '#fff', 'line-width': 4.5, 'line-opacity': 0.55 }
                     });
-                    // Gereden route: één donkere casing (1 doorlopende lijn) + gekleurde blokjes. Alle paint-waarden zijn statisch.
-                    map.addSource('flight-trail', { type: 'geojson', data: trailData(0) });
-                    map.addLayer({
-                        id: 'flight-trail-casing', type: 'line', source: 'flight-trail', layout: lay,
-                        filter: ['==', ['get', 'k'], 'casing'],
-                        paint: { 'line-color': '#080c14', 'line-opacity': 0.6, 'line-width': 10.5 }
-                    });
-                    map.addLayer({
-                        id: 'flight-trail', type: 'line', source: 'flight-trail', layout: lay,
-                        filter: ['==', ['get', 'k'], 'seg'],
-                        paint: { 'line-color': ['get', 'c'], 'line-width': 6.5 }
-                    });
+                    trailCv = document.createElement('canvas');
+                    trailCv.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;';
+                    map.getCanvasContainer().appendChild(trailCv);
 
                     // Positiemarker: kleurt mee met de lijn, pijl wijst in rijrichting
                     dotEl = document.createElement('div');

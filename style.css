@@ -1581,3 +1581,7 @@ body.flight-cinematic #net-status { display: none; }
     .flight-controls { --fc-b: 8px; }
     .flight-stage.controls-collapsed .flight-legend { bottom: 40px; }
 }
+/* 3D-vlucht: geen blur boven de WebGL-kaart (kost elk frame GPU-tijd) */
+#view-3d-flight, #view-3d-flight * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+#flight-prof-head { display: none; }
+.flight-playhead { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 4px rgba(0,0,0,.6); pointer-events: none; will-change: transform; }
