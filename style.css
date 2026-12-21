@@ -1519,3 +1519,65 @@ html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
     .flight-profile { height: 44px; }
     .flight-buttons-row { justify-content: center; }
 }
+
+/* ===== Fase 3: POI-markers, ghost rider, cinematic modus ===== */
+.flight-poi { z-index: 3; cursor: pointer; pointer-events: auto; transition: opacity 0.3s ease; }
+.flight-poi-card { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 7px; border-radius: 10px; white-space: nowrap; color: #fff; background: rgba(11, 15, 23, 0.84); border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+.flight-poi-ico { font-size: 0.95rem; line-height: 1; }
+.flight-poi-txt b { display: block; font-size: 0.74rem; line-height: 1.2; }
+.flight-poi-txt small { display: block; font-size: 0.65rem; opacity: 0.75; line-height: 1.2; }
+.flight-poi-stem { display: block; width: 2px; height: 14px; margin: 0 auto; background: rgba(255, 255, 255, 0.8); box-shadow: 0 0 3px rgba(0, 0, 0, 0.6); }
+.flight-poi-climb .flight-poi-ico { color: #FC5200; }
+.flight-poi-peak .flight-poi-ico { color: #38bdf8; }
+.flight-poi-speed .flight-poi-ico { color: #facc15; }
+.flight-poi.passed { opacity: 0.45; }
+.flight-poi:hover { opacity: 1; }
+
+.flight-ghost { z-index: 2; width: 26px; height: 26px; pointer-events: none; opacity: 0.55; transition: opacity 0.3s ease; }
+.flight-ghost.done { opacity: 0.3; }
+.flight-ghost-core { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #94a3b8; border: 2px solid rgba(255, 255, 255, 0.9); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+#flight-ghost-box[data-state="behind"] strong { color: #ff5a5f; }
+#flight-ghost-box[data-state="ahead"] strong { color: #22c55e; }
+
+.flight-cine-exit { display: none; position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; z-index: 6; padding: 8px 14px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px; font: inherit; font-size: 0.8125rem; font-weight: 600; color: #fff; background: rgba(11, 15, 23, 0.72); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.25s ease; }
+#view-3d-flight.cinematic .flight-cine-exit { display: block; }
+#view-3d-flight.cinematic .flight-cine-exit.show { opacity: 1; pointer-events: auto; }
+body.flight-cinematic #net-status { display: none; }
+#view-3d-flight.cinematic { position: fixed; inset: 0; z-index: 9000; background: #000; }
+#view-3d-flight.cinematic .flight-layout { padding: 0; gap: 0; }
+#view-3d-flight.cinematic .flight-header,
+#view-3d-flight.cinematic .flight-hud,
+#view-3d-flight.cinematic .flight-legend,
+#view-3d-flight.cinematic .flight-controls { display: none !important; }
+#view-3d-flight.cinematic .flight-stage { border: 0; border-radius: 0; min-height: 0; }
+
+/* ===== UX: inklapbare bedieningsbalk, play/pause-icoon, camera-view-schakelaar ===== */
+.flight-stage { overscroll-behavior: contain; }
+.flight-stage .maplibregl-canvas { cursor: default; touch-action: none; }
+.flight-stage.view-orbit .maplibregl-canvas { cursor: grab; }
+.flight-stage.view-orbit.dragging .maplibregl-canvas { cursor: grabbing; }
+
+.flight-controls { --fc-b: 12px; transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s ease; will-change: transform; }
+.flight-controls > :not(.flight-controls-tab) { transition: opacity 0.25s ease; }
+.flight-controls.collapsed { transform: translateY(calc(100% + var(--fc-b))); box-shadow: none; }
+.flight-controls.collapsed > :not(.flight-controls-tab) { opacity: 0; }
+.flight-controls-tab { position: absolute; left: 50%; top: -22px; transform: translateX(-50%); width: 48px; height: 22px; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255, 255, 255, 0.1); border-bottom: 0; border-radius: 10px 10px 0 0; background: rgba(11, 15, 23, 0.76); color: #fff; cursor: pointer; opacity: 0.8; transition: opacity 0.2s ease; }
+.flight-controls-tab:hover, .flight-controls-tab:focus-visible { opacity: 1; }
+.flight-controls-tab svg { display: block; transition: transform 0.35s ease; }
+.flight-controls.collapsed .flight-controls-tab svg { transform: rotate(180deg); }
+
+.flight-center-icon { position: absolute; left: 50%; top: 50%; z-index: 6; width: 76px; height: 76px; margin: -38px 0 0 -38px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: rgba(11, 15, 23, 0.6); color: #fff; opacity: 0; pointer-events: none; }
+.flight-center-icon svg { width: 34px; height: 34px; }
+.flight-center-icon.show { animation: flightIconPop 0.6s ease-out forwards; }
+@keyframes flightIconPop { 0% { opacity: 0; transform: scale(0.7); } 20% { opacity: 0.95; transform: scale(1); } 100% { opacity: 0; transform: scale(1.35); } }
+@keyframes flightIconFade { 0% { opacity: 0.9; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .flight-center-icon.show { animation-name: flightIconFade; }
+    .flight-controls, .flight-controls > :not(.flight-controls-tab), .flight-controls-tab svg { transition: none; }
+}
+
+.flight-view-chips button.hidden { display: none; }
+@media (max-width: 768px) {
+    .flight-controls { --fc-b: 8px; }
+    .flight-stage.controls-collapsed .flight-legend { bottom: 40px; }
+}

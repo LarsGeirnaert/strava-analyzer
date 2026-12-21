@@ -117,8 +117,6 @@
                         <li onclick="selectTheme('stealth', '🦇', 'Stealth Mode')"><span>🦇</span> Stealth Mode</li>
                     </ul>
                 </div>
-                <button id="btn-3d-flight" class="nav-btn" onclick="toggle3DFlightMode()"><i data-lucide="trending-up"
-                        style="width:16px;height:16px;margin-right:6px;"></i> 3D-vlucht</button>
                 <button id="logout-btn" class="nav-btn danger-text"><i data-lucide="log-out"></i><span
                         class="text">Uitloggen</span></button>
             </div>
@@ -1355,6 +1353,17 @@
                             <p class="sub-text" id="flight-title">Vlieg door je rit met terrein en hartslagzones</p>
                         </div>
                         <div class="flight-options">
+                            <div class="flight-chips flight-view-chips" role="group" aria-label="Camera-view">
+                                <button type="button" id="flight-view-follow" class="active" aria-pressed="true"
+                                    onclick="setFlightView('follow')"
+                                    title="Volg-view: de camera vliegt mee (V)">Volg</button>
+                                <button type="button" id="flight-view-orbit" aria-pressed="false"
+                                    onclick="setFlightView('orbit')"
+                                    title="360°-view: sleep om rond te draaien (V)">360°</button>
+                                <button type="button" id="flight-orbit-auto" class="hidden active" aria-pressed="true"
+                                    onclick="toggleFlightAutoOrbit()"
+                                    title="Automatisch rustig rondom de rider draaien">↻ Auto</button>
+                            </div>
                             <label class="flight-opt">Kaart
                                 <select id="flight-style" class="input-select"
                                     onchange="setFlightBaseStyle(this.value)">
@@ -1366,6 +1375,11 @@
                             <label class="flight-opt">Hoogtes <strong id="terrain-value">x2.5</strong>
                                 <input type="range" id="terrain-exaggeration" min="1" max="5" step="0.5" value="2.5">
                             </label>
+                            <label class="flight-opt hidden" id="flight-ghost-opt">
+                                <input type="checkbox" id="flight-ghost-toggle" checked> Ghost (G)
+                            </label>
+                            <button type="button" class="btn-secondary" onclick="toggleFlightCinematic()"
+                                title="Cinematic modus: verbergt alle balken en knoppen (C)">Cinematic</button>
                             <button class="btn-secondary" onclick="toggle3DFlightMode()">Terug naar analyse</button>
                         </div>
                     </header>
@@ -1373,6 +1387,9 @@
                     <div id="flight-stage" class="flight-stage">
                         <div id="maplibre-map"></div>
                         <div class="flight-haze"></div>
+                        <button type="button" id="flight-cine-exit" class="flight-cine-exit"
+                            onclick="toggleFlightCinematic()">Sluiten (Esc)</button>
+                        <div id="flight-center-icon" class="flight-center-icon" aria-hidden="true"></div>
 
                         <div class="flight-hud">
                             <div class="flight-hud-item"><span>Snelheid</span><strong
@@ -1385,6 +1402,10 @@
                             <div class="flight-hud-item hidden" id="flight-hr-box" data-zone="none">
                                 <span>Hartslag</span><strong id="flight-hr">–</strong><small>bpm</small>
                             </div>
+                            <div class="flight-hud-item hidden" id="flight-ghost-box" data-state="even">
+                                <span id="flight-ghost-name">Ghost</span><strong
+                                    id="flight-ghost-delta">0:00</strong><small id="flight-ghost-lbl">gelijk</small>
+                            </div>
                         </div>
 
                         <div class="flight-legend hidden" id="flight-legend">
@@ -1393,7 +1414,14 @@
                                 id="flight-legend-hi"></small>
                         </div>
 
-                        <div class="flight-controls">
+                        <div class="flight-controls" id="flight-controls">
+                            <button type="button" id="flight-controls-tab" class="flight-controls-tab"
+                                aria-expanded="true" aria-controls="flight-controls" title="Bediening verbergen"
+                                onclick="toggleFlightControls()"><svg viewBox="0 0 24 24" width="16" height="16"
+                                    aria-hidden="true">
+                                    <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4"
+                                        stroke-linecap="round" stroke-linejoin="round" />
+                                </svg></button>
                             <div id="flight-climbs" class="flight-climbs hidden" aria-label="Klimmen in deze rit"></div>
                             <div class="flight-profile" id="flight-profile">
                                 <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
@@ -1591,7 +1619,7 @@
             let gLng, gLat, cLng, cLat, elevU, idxU;         // g = lichte gladstrijking (marker/lijn), c = zware (camera)
             let gCoords = [], futureLine = [];
             let hasHr = false, hasElev = false, colorMode = 'none', maxHr = 190;
-            let nBlocks = 0, blockCols = [], blockFeats = [], segColors = [];
+            let nBlocks = 0, blockCols = [], blockGrades = [], blockFeats = [], segColors = [];
             let dist = 0, playing = false, scrubbing = false;
             let rafId = null, lastTs = 0;
             let speedSetting = 1, exaggeration = 2.5, baseStyle = 'sat';
@@ -1602,6 +1630,22 @@
             let nativeSky = false;
             let profClipRect = null, profHead = null;
             let els = {};
+            // Fase 3: POI-markers, ghost rider, cinematic
+            const POI_MAX_CLIMBS = 3, POI_MERGE_M = 150, POI_FAR_M = 3500, GHOST_FAR_M = 3500;
+            const GHOST_MAX_CAND = 5, GHOST_DIST_TOL = 0.03, GHOST_PAUSE_S = 30, GHOST_ROUTE_M = 600, GHOST_CACHE_MAX = 4;
+            let pois = [];                                   // { el, lng, lat, d, vis, passed }
+            let ghost = null, ghostEl = null, ghostOn = true, ghostToken = 0, ghostPos = null, ghostDelta = null, curModel = null;
+            const ghostCache = new Map();                    // activiteit-id -> model (max. GHOST_CACHE_MAX)
+            let cinematic = false, cineTimer = 0;
+            // UX: zoom, camera-views, klik = play/pause, inklapbare balk
+            const ZOOM_MIN = 10.5, ZOOM_MAX = 18.5, ZOOM_TAU = 0.12;      // eigen, vloeiende zoom (seconden)
+            const ORBIT_PITCH_MIN = 15, ORBIT_PITCH_MAX = 75, ORBIT_AUTO_DPS = 6, ORBIT_RESUME_MS = 3500;
+            const CLICK_SLOP_PX = 6, CLICK_MAX_MS = 600;
+            let zoomTarget = ZOOM, zoomCur = ZOOM;
+            let viewMode = 'follow', orbit = { bearing: 0, pitch: 58 }, orbitC = null, orbitAuto = true, orbitIdleUntil = 0;
+            let viewRaf = 0, viewLastTs = 0, userPlayChoice = false, controlsCollapsed = false;
+            const ptrs = new Map();                          // actieve pointers op het kaartcanvas
+            let ptrDown = null, pinchPrev = 0, iconTimer = 0;
 
             const $ = id => document.getElementById(id);
             const rad = Math.PI / 180;
@@ -1675,6 +1719,9 @@
                 if (b - a < W * 0.6) return 0;
                 return clamp((elevAt(b) - elevAt(a)) / (b - a) * 100, -25, 25);
             }
+            // De ENIGE helling die telt: gladgestreken hoogte (elevU) over afstand, gecentreerd op d. Gebruikt voor de kleur van de
+            // 3D-lijn, de kleur van het hoogteprofiel en de HUD, zodat alles op dezelfde plek dezelfde waarde toont.
+            const gradeNow = d => gradeAt(d, GRADE_WIN_M);
             function bearingBetween(lng1, lat1, lng2, lat2) {
                 const y = Math.sin((lng2 - lng1) * rad) * Math.cos(lat2 * rad);
                 const x = Math.cos(lat1 * rad) * Math.sin(lat2 * rad) - Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos((lng2 - lng1) * rad);
@@ -1752,15 +1799,17 @@
 
                 // Kleurblokjes langs de route (afstand-gebaseerd) + de bijbehorende GeoJSON-lijnstukken
                 nBlocks = clamp(Math.round(total / 30), 24, 700);
-                blockCols = []; blockFeats = [];
+                blockCols = []; blockGrades = []; blockFeats = [];
                 let lastCol = '#FC5200';
                 for (let k = 0; k < nBlocks; k++) {
                     const d0 = total * k / nBlocks, d1 = total * (k + 1) / nBlocks, mid = (d0 + d1) / 2;
+                    // Helling = (hoogte vooruit - hoogte achteruit) / afstand, dus + = klimmen, - = dalen. Dezelfde gradeNow() als de HUD.
+                    blockGrades.push(gradeNow(mid));
                     if (colorMode === 'hr') {
                         const hr = windowAvg(ui.hr, idxAt(mid), 3);
                         if (hr > 0) lastCol = ramp(HR_RAMP, hr / maxHr);
                     } else if (colorMode === 'grade') {
-                        lastCol = ramp(GRADE_RAMP, gradeAt(mid, GRADE_WIN_M));
+                        lastCol = ramp(GRADE_RAMP, blockGrades[k]);
                     }
                     blockCols.push(lastCol);
                     blockFeats.push({ type: 'Feature', properties: { k: 'seg', c: lastCol }, geometry: { type: 'LineString', coordinates: lineBetween(d0, d1) } });
@@ -1770,7 +1819,7 @@
 
             // ---------- Hoogteprofiel + legenda ----------
             function buildProfile() {
-                const M = 200;
+                const M = clamp(Math.round(total / 40), 200, 800);       // lijnresolutie volgt de lengte van de rit
                 const vals = [];
                 for (let i = 0; i < M; i++) vals.push(hasElev ? elevAt(total * i / (M - 1)) : 0);
                 const sm = vals.map((_, i) => windowAvg(vals, i, 2));
@@ -1780,11 +1829,21 @@
                 let line = '';
                 sm.forEach((v, i) => { line += (i ? 'L' : 'M') + (i * 1000 / (M - 1)).toFixed(1) + ',' + y(v); });
                 const area = line + 'L1000,100L0,100Z';
-                const stopN = Math.min(40, Math.max(2, segColors.length || 2));
+                // Kleurstops op AFSTAND: blok k beslaat precies k/n .. (k+1)/n van de x-as, net als de hoogtelijn (x = dist / total).
+                // Elk blok krijgt zijn eigen harde stuk (twee stops met dezelfde kleur), identiek aan de blokjes op de 3D-kaart.
                 let stops = '';
-                for (let i = 0; i < stopN; i++) {
-                    const col = segColors.length ? segColors[Math.min(segColors.length - 1, Math.floor((i + 0.5) / stopN * segColors.length))] : '#FC5200';
-                    stops += '<stop offset="' + ((i + 0.5) / stopN).toFixed(3) + '" stop-color="' + col + '"/>';
+                if (segColors.length) {
+                    const n = segColors.length;
+                    for (let k = 0; k < n; k++) {
+                        if (k && segColors[k] === segColors[k - 1] && k < n - 1) continue;      // gelijke buren samenvoegen
+                        let e = k + 1;
+                        while (e < n && segColors[e] === segColors[k]) e++;                      // e = eerste blok met een andere kleur
+                        stops += '<stop offset="' + (k / n).toFixed(5) + '" stop-color="' + segColors[k] + '"/>' +
+                            '<stop offset="' + (e / n).toFixed(5) + '" stop-color="' + segColors[k] + '"/>';
+                        k = e - 1;
+                    }
+                } else {
+                    stops = '<stop offset="0" stop-color="#FC5200"/><stop offset="1" stop-color="#FC5200"/>';
                 }
                 $('flight-prof-defs').innerHTML =
                     '<linearGradient id="flightProfGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="0">' + stops + '</linearGradient>' +
@@ -1849,6 +1908,7 @@
                     if (v !== lastScrub) { lastScrub = v; els.scrub.value = v; }
                 }
                 setText(els.dist, (dist / 1000).toFixed(1) + ' / ' + (total / 1000).toFixed(1) + ' km');
+                updateGhostHud();
                 const x = (p * 1000).toFixed(1);
                 if (profClipRect && x !== lastX) {
                     lastX = x;
@@ -1859,10 +1919,9 @@
                 const sp = windowAvg(ui.speeds, idx, 3);
                 setText(els.speed, sp !== undefined ? sp.toFixed(1) : '0');
                 if (hasElev) {
-                    // Low-pass (exponentieel) bovenop de afstandsvensters; bij springen (force/scrubben) direct naar de nieuwe waarde
-                    const eRaw = elevAt(dist), gRaw = gradeAt(dist, GRADE_WIN_M);
-                    elevDisp = (force || elevDisp === null) ? eRaw : elevDisp + (eRaw - elevDisp) * (1 - Math.exp(-dtUi / ELEV_UI_TAU));
-                    gradeDisp = (force || gradeDisp === null) ? gRaw : gradeDisp + (gRaw - gradeDisp) * (1 - Math.exp(-dtUi / GRADE_UI_TAU));
+                    // Geen extra low-pass in TIJD meer: die liep bij hoge snelheid honderden meters achter op de kleur in het profiel.
+                    // gradeNow() is al gladgestreken over ±GRADE_WIN_M meter en is dezelfde functie als voor de kleuren.
+                    elevDisp = elevAt(dist); gradeDisp = gradeNow(dist);
                     setText(els.elev, String(Math.round(elevDisp)));
                     const g = gradeDisp;
                     setText(els.grade, (g > 0.05 ? '+' : g < -0.05 ? '−' : '') + Math.abs(g).toFixed(1));
@@ -1921,6 +1980,403 @@
                 const p = map.project([dotState.lng, dotState.lat]);
                 dotEl.style.transform = 'translate(' + p.x.toFixed(2) + 'px,' + p.y.toFixed(2) + 'px) translate(-50%,-50%) rotateX(' +
                     map.getPitch().toFixed(2) + 'deg) rotateZ(' + (dotState.arrow - map.getBearing()).toFixed(2) + 'deg)';
+                placeExtras();
+            }
+
+            // ---------- Fase 3: POI-markers ----------
+            const nlFmt = v => (+v).toFixed(1).replace('.', ',');
+            const fmtMs = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+            const normType = t => t === 'run' ? 'run' : t === 'route' ? 'route' : 'ride';
+            function dFromIdx(i) {
+                const dd = ui.distances, last = dd[dd.length - 1];
+                return last > 0 ? clamp(dd[clamp(i | 0, 0, dd.length - 1)] / last, 0, 1) * total : 0;
+            }
+            function mkOverlay(cls, html) {
+                const el = document.createElement('div');
+                el.className = cls;
+                el.style.cssText = 'position:absolute;left:0;top:0;will-change:transform;display:none;';
+                el.innerHTML = html;
+                map.getCanvasContainer().appendChild(el);
+                return el;
+            }
+            function buildPois() {
+                pois.forEach(o => { if (o.el.parentNode) o.el.parentNode.removeChild(o.el); });
+                pois = [];
+                if (!map || !ui || nGrid < 2) return;
+                const sum = (currentRideData && currentRideData.summary) || {};
+                const cand = [];
+                (sum.climbs || []).map((c, i) => ({ c, i })).sort((a, b) => b.c.maxGrade - a.c.maxGrade).slice(0, POI_MAX_CLIMBS)
+                    .forEach(o => cand.push({
+                        kind: 'climb', icon: '▲', title: 'Klim ' + (o.i + 1) + (o.c.cat ? ' · Cat ' + o.c.cat : ''),
+                        sub: 'gem. ' + nlFmt(o.c.avgGrade) + '% · max ' + nlFmt(o.c.maxGrade) + '%', d: dFromIdx(o.c.endIdx)
+                    }));
+                if (hasElev) {
+                    let kMax = 0, eLo = Infinity;
+                    for (let k = 0; k < nGrid; k++) { if (elevU[k] > elevU[kMax]) kMax = k; if (elevU[k] < eLo) eLo = elevU[k]; }
+                    if (elevU[kMax] - eLo >= 20) cand.push({ kind: 'peak', icon: '⛰', title: 'Hoogste punt', sub: Math.round(elevU[kMax]) + ' m', d: kMax * step });
+                }
+                const sp = ui.speeds;
+                if (sp && sp.length > 10) {
+                    let bi = -1, bv = 0;
+                    for (let i = 0; i < sp.length; i++) { const v = windowAvg(sp, i, 4); if (v > bv) { bv = v; bi = i; } }
+                    if (bi >= 0 && bv > 5) {
+                        let txt = '';
+                        try { txt = window.fmtSpeed ? window.fmtSpeed(bv, normType(sum.type)) : ''; } catch (e) { }
+                        if (typeof txt !== 'string' || !txt) txt = bv.toFixed(1) + ' km/u';
+                        cand.push({ kind: 'speed', icon: '⚡', title: normType(sum.type) === 'run' ? 'Snelste punt' : 'Topsnelheid', sub: txt, d: dFromIdx(bi) });
+                    }
+                }
+                const kept = [];
+                cand.forEach(o => { if (kept.every(k => Math.abs(k.d - o.d) > POI_MERGE_M)) kept.push(o); });
+                kept.forEach(o => {
+                    const ll = posLL(o.d);
+                    o.lng = ll[0]; o.lat = ll[1]; o.vis = false; o.passed = false;
+                    o.el = mkOverlay('flight-poi flight-poi-' + o.kind,
+                        '<span class="flight-poi-card"><span class="flight-poi-ico">' + o.icon + '</span><span class="flight-poi-txt"><b>' +
+                        o.title + '</b><small>' + o.sub + '</small></span></span><i class="flight-poi-stem"></i>');
+                    o.el.title = 'Vlieg hierheen';
+                    o.el.setAttribute('role', 'button');
+                    o.el.addEventListener('click', ev => { ev.stopPropagation(); seek(Math.max(0, o.d - 250), true); });
+                    pois.push(o);
+                });
+            }
+
+            // ---------- Fase 3: Ghost Rider (beste eerdere rit op dezelfde route, op dezelfde verstreken tijd) ----------
+            function mkModel(u) {
+                if (!u || !u.distances || !u.times || !u.latlngs || u.distances.length < 20 || u.latlngs.length !== u.distances.length) return null;
+                const n = u.distances.length, t = new Float64Array(n), d = new Float64Array(n);
+                let acc = 0, prev = +u.times[0];
+                if (!isFinite(prev)) return null;
+                for (let i = 0; i < n; i++) {
+                    const ti = +u.times[i];
+                    if (!isFinite(ti)) return null;
+                    if (i) { const dt = (ti - prev) / 1000; if (dt > 0 && dt <= GHOST_PAUSE_S) acc += dt; }   // pauzes tellen niet mee
+                    prev = ti; t[i] = acc;
+                    d[i] = i && !(u.distances[i] >= d[i - 1]) ? d[i - 1] : u.distances[i];
+                }
+                if (!(d[n - 1] > 0.5) || !(acc > 60)) return null;
+                return { d, t, ll: u.latlngs, n, km: d[n - 1], sec: acc, t0: +u.times[0] };
+            }
+            function bsearch(arr, x) {               // laatste index met arr[i] <= x (arr niet-dalend)
+                let lo = 0, hi = arr.length - 1;
+                while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (arr[mid] <= x) lo = mid; else hi = mid - 1; }
+                return lo;
+            }
+            function interp(xs, ys, x) {
+                const n = xs.length;
+                if (x <= xs[0]) return ys[0];
+                if (x >= xs[n - 1]) return ys[n - 1];
+                const i = bsearch(xs, x), x0 = xs[i], x1 = xs[i + 1];
+                return ys[i] + (ys[i + 1] - ys[i]) * (x1 > x0 ? (x - x0) / (x1 - x0) : 0);
+            }
+            function llAtKm(m, km) {                 // -> [lng, lat]
+                km = clamp(km, 0, m.km);
+                const i = bsearch(m.d, km), j = Math.min(i + 1, m.n - 1), x0 = m.d[i], x1 = m.d[j];
+                const f = x1 > x0 ? clamp((km - x0) / (x1 - x0), 0, 1) : 0, a = m.ll[i], b = m.ll[j];
+                return [a[1] + (b[1] - a[1]) * f, a[0] + (b[0] - a[0]) * f];
+            }
+            function sameRoute(a, b) {
+                let ok = 0;
+                const N = 20;
+                for (let k = 0; k <= N; k++) {
+                    const pa = llAtKm(a, a.km * k / N), pb = llAtKm(b, b.km * k / N);
+                    if (haversine(pa[0], pa[1], pb[0], pb[1]) < GHOST_ROUTE_M) ok++;
+                }
+                return ok >= (N + 1) * 0.8;
+            }
+            async function loadGhostModel(a, type) {
+                if (ghostCache.has(a.id)) return ghostCache.get(a.id);
+                let model = null;
+                try {
+                    const blob = await window.supabaseAuth.getActivityFile(a.id);
+                    const xml = await blob.text();
+                    const parse = window.parseGPXAsync || window.parseGPXData;
+                    const data = await parse(xml, a.fileName, true, type === 'run' ? 'run' : null);
+                    model = data && data.uiData ? mkModel(data.uiData) : null;
+                } catch (e) {
+                    console.warn('Ghost laden mislukt:', a && a.id, e && e.message);
+                    return null;                       // niet bewaren: volgende keer opnieuw proberen
+                }
+                if (ghostCache.size >= GHOST_CACHE_MAX) ghostCache.delete(ghostCache.keys().next().value);
+                ghostCache.set(a.id, model);
+                return model;
+            }
+            function setGhostUi(avail) {
+                const opt = $('flight-ghost-opt'), box = $('flight-ghost-box');
+                if (opt) opt.classList.toggle('hidden', !avail);
+                if (box) box.classList.toggle('hidden', !(avail && ghostOn));
+            }
+            async function initGhost() {
+                const tok = ++ghostToken;
+                ghost = null; ghostPos = null; ghostDelta = null; setGhostUi(false);
+                curModel = mkModel(ui);
+                const cur = currentRideData;
+                if (!curModel || !cur || !cur.summary) return;
+                const type = normType(cur.summary.type);
+                if (type === 'route') return;
+                let acts = (typeof allActivitiesCache !== 'undefined' && allActivitiesCache) || window.allActivitiesCache;
+                if (!acts && window.supabaseAuth) { try { acts = await window.supabaseAuth.listActivities(); } catch (e) { return; } }
+                if (tok !== ghostToken || !acts) return;
+                const d0 = parseFloat(cur.summary.distanceKm) || curModel.km;
+                const cands = acts.filter(a => a && a.summary && normType(a.summary.type) === type &&
+                    Math.abs((parseFloat(a.summary.distanceKm) || 0) - d0) <= d0 * GHOST_DIST_TOL)
+                    .sort((a, b) => (parseFloat(b.summary.avgSpeed) || 0) - (parseFloat(a.summary.avgSpeed) || 0))
+                    .slice(0, GHOST_MAX_CAND);
+                for (const a of cands) {
+                    const m = await loadGhostModel(a, type);
+                    if (tok !== ghostToken || !map) return;
+                    if (!m || m.t0 === curModel.t0) continue;         // zelfde rit (of onbruikbaar): volgende kandidaat
+                    if (!sameRoute(curModel, m)) continue;
+                    ghost = { model: m, act: a, faster: m.sec < curModel.sec };
+                    break;
+                }
+                if (!ghost) return;
+                ghostEl = mkOverlay('flight-ghost',
+                    '<span class="flight-ghost-core"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M12 2a8 8 0 0 0-8 8v12l3-2.5 2.5 2.5 2.5-2.5 2.5 2.5 2.5-2.5 3 2.5V10a8 8 0 0 0-8-8z" fill="#fff"/><circle cx="9" cy="10" r="1.5" fill="#334155"/><circle cx="15" cy="10" r="1.5" fill="#334155"/></svg></span>');
+                const opt = $('flight-ghost-opt'), nm = $('flight-ghost-name');
+                const when = ghost.act.ride_date ? new Date(ghost.act.ride_date).toLocaleDateString('nl-NL') : '';
+                if (opt) opt.title = 'Ghost: ' + (ghost.act.fileName || '') + (when ? ' (' + when + ')' : '') + ' · ' + fmtMs(Math.round(ghost.model.sec)) + ' bewegingstijd';
+                if (nm) nm.textContent = ghost.faster ? 'Ghost · PR' : 'Ghost · beste';
+                setGhostUi(true);
+                updateGhost(); placeExtras(); updateUi(true);
+            }
+            function updateGhost() {
+                if (!ghost || !curModel || !ghostOn || total <= 0) { ghostPos = null; return; }
+                const km = clamp(dist / total, 0, 1) * curModel.km;
+                const tNow = interp(curModel.d, curModel.t, km);       // jouw verstreken bewegingstijd op dit punt
+                const gm = ghost.model;
+                const ll = llAtKm(gm, interp(gm.t, gm.d, tNow));       // waar de ghost op dezelfde tijd was
+                ghostPos = { lng: ll[0], lat: ll[1], done: tNow >= gm.sec };
+                ghostDelta = tNow - interp(gm.d, gm.t, Math.min(km, gm.km));   // > 0: de ghost was hier eerder (jij ligt achter)
+            }
+            function updateGhostHud() {
+                const box = $('flight-ghost-box');
+                if (!box || !ghost || !ghostOn || ghostDelta === null) return;
+                const s = Math.round(Math.abs(ghostDelta));
+                const st = ghostDelta > 1 ? 'behind' : ghostDelta < -1 ? 'ahead' : 'even';
+                setText($('flight-ghost-delta'), (st === 'behind' ? '+' : st === 'ahead' ? '−' : '') + fmtMs(s));
+                setText($('flight-ghost-lbl'), st === 'behind' ? 'achter' : st === 'ahead' ? 'voor' : 'gelijk');
+                if (box.dataset.state !== st) box.dataset.state = st;
+            }
+
+            // Markers (POI's + ghost) meeprojecteren na elk kaartframe, net als de positiemarker
+            function inView(lng, lat, cw, ch, farM) {
+                if (!cam) return null;
+                const dm = haversine(cam.lng, cam.lat, lng, lat);
+                if (dm > farM) return null;
+                if (dm > 80 && Math.abs(angDiff(bearingBetween(cam.lng, cam.lat, lng, lat), cam.bearing)) > 80) return null;   // achter de camera
+                const p = map.project([lng, lat]);
+                return (p.x > -80 && p.x < cw + 80 && p.y > -80 && p.y < ch + 80) ? p : null;
+            }
+            function placeExtras() {
+                if (!map || (!pois.length && !ghostEl)) return;
+                const c = map.getContainer(), cw = c.clientWidth, ch = c.clientHeight;
+                for (let i = 0; i < pois.length; i++) {
+                    const o = pois[i], p = inView(o.lng, o.lat, cw, ch, POI_FAR_M);
+                    if (p) o.el.style.transform = 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) translate(-50%,-100%)';
+                    if (!!p !== o.vis) { o.vis = !!p; o.el.style.display = p ? '' : 'none'; }
+                    const passed = o.d < dist - 20;
+                    if (passed !== o.passed) { o.passed = passed; o.el.classList.toggle('passed', passed); }
+                }
+                if (ghostEl) {
+                    const p = (ghostPos && ghostOn) ? inView(ghostPos.lng, ghostPos.lat, cw, ch, GHOST_FAR_M) : null;
+                    if (p) ghostEl.style.transform = 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) translate(-50%,-50%)';
+                    const vis = !!p;
+                    if (vis !== ghostEl._vis) { ghostEl._vis = vis; ghostEl.style.display = vis ? '' : 'none'; }
+                    const done = !!(ghostPos && ghostPos.done);
+                    if (done !== ghostEl._done) { ghostEl._done = done; ghostEl.classList.toggle('done', done); }
+                }
+            }
+            function clearExtras() {
+                ghostToken++;                                   // lopende ghost-load afbreken
+                pois.forEach(o => { if (o.el.parentNode) o.el.parentNode.removeChild(o.el); });
+                pois = [];
+                if (ghostEl && ghostEl.parentNode) ghostEl.parentNode.removeChild(ghostEl);
+                ghostEl = null; ghost = null; ghostPos = null; ghostDelta = null; curModel = null;
+                setGhostUi(false);
+            }
+
+            // ---------- Fase 3: Cinematic modus ----------
+            function pokeCineExit() {
+                const b = $('flight-cine-exit');
+                if (!b || !cinematic) return;
+                b.classList.add('show');
+                clearTimeout(cineTimer);
+                cineTimer = setTimeout(() => b.classList.remove('show'), 2600);
+            }
+            function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+            function setCinematic(on) {
+                on = !!on;
+                if (on === cinematic) return;
+                const v = $('view-3d-flight');
+                if (!v) return;
+                cinematic = on;
+                v.classList.toggle('cinematic', on);
+                document.body.classList.toggle('flight-cinematic', on);
+                if (on) {
+                    const rq = v.requestFullscreen || v.webkitRequestFullscreen;
+                    if (rq && !fsElement()) { try { const r = rq.call(v); if (r && r.catch) r.catch(() => { }); } catch (e) { } }
+                    pokeCineExit();
+                    if (window.showToast) window.showToast('Cinematic: spatie = pauze, C of Esc = sluiten', 'info', 3500);
+                } else {
+                    clearTimeout(cineTimer);
+                    const b = $('flight-cine-exit'); if (b) b.classList.remove('show');
+                    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+                    if (fsElement() && ex) { try { const r = ex.call(document); if (r && r.catch) r.catch(() => { }); } catch (e) { } }
+                }
+                requestAnimationFrame(() => { if (map) { map.resize(); applyPadding(); } });
+            }
+
+            // ---------- UX: zoom, camera-views, klik = play/pause, inklapbare balk ----------
+            // MapLibre's scrollZoom werkt niet met onze camera: elke jumpTo() per frame annuleert de lopende zoom-animatie.
+            // Daarom hebben we een eigen zoomdoel (zoomTarget) dat vloeiend wordt benaderd en in elke camerastap meegaat.
+            function addZoom(dz) {
+                zoomTarget = clamp(zoomTarget + dz, ZOOM_MIN, ZOOM_MAX);
+                kickView();
+            }
+            function needsView() {
+                return Math.abs(zoomTarget - zoomCur) > 0.002 ||
+                    (viewMode === 'orbit' && orbitAuto && performance.now() >= orbitIdleUntil);
+            }
+            function advanceView(dt) {
+                if (!(dt > 0)) return;
+                if (Math.abs(zoomTarget - zoomCur) > 0.002) {
+                    zoomCur += (zoomTarget - zoomCur) * (1 - Math.exp(-dt / ZOOM_TAU));
+                    if (Math.abs(zoomTarget - zoomCur) <= 0.002) zoomCur = zoomTarget;
+                }
+                if (viewMode === 'orbit' && orbitAuto && performance.now() >= orbitIdleUntil) orbit.bearing = (orbit.bearing + ORBIT_AUTO_DPS * dt) % 360;
+            }
+            // Op pauze (of na afloop) draait de frame-loop niet: deze lichte loop zorgt dan voor zoomen en auto-orbit
+            function viewTick(ts) {
+                viewRaf = 0;
+                if (!map || playing) return;
+                const dt = viewLastTs ? Math.min((ts - viewLastTs) / 1000, DT_MAX) : 1 / 60;
+                viewLastTs = ts;
+                advanceView(dt);
+                render(dt, false);
+                if (needsView()) viewRaf = requestAnimationFrame(viewTick); else viewLastTs = 0;
+            }
+            function kickView() {
+                if (!map || playing || viewRaf || !needsView()) return;
+                viewLastTs = 0;
+                viewRaf = requestAnimationFrame(viewTick);
+            }
+
+            function setViewUi() {
+                const f = $('flight-view-follow'), o = $('flight-view-orbit'), a = $('flight-orbit-auto'), st = $('flight-stage');
+                const orb = viewMode === 'orbit';
+                if (f) { f.classList.toggle('active', !orb); f.setAttribute('aria-pressed', String(!orb)); }
+                if (o) { o.classList.toggle('active', orb); o.setAttribute('aria-pressed', String(orb)); }
+                if (a) { a.classList.toggle('hidden', !orb); a.classList.toggle('active', orbitAuto); a.setAttribute('aria-pressed', String(orbitAuto)); }
+                if (st) st.classList.toggle('view-orbit', orb);
+            }
+            function setViewMode(m) {
+                m = m === 'orbit' ? 'orbit' : 'follow';
+                if (m === viewMode) return;
+                viewMode = m;
+                orbitC = null;
+                if (m === 'orbit') {
+                    orbit.bearing = cam ? cam.bearing : 0;
+                    orbit.pitch = clamp(cam ? cam.pitch : 58, ORBIT_PITCH_MIN, ORBIT_PITCH_MAX);
+                    orbitIdleUntil = 0;
+                }
+                setViewUi();
+                if (map) { applyPadding(); render(0, true, true); kickView(); }      // zachte overgang naar de nieuwe view
+            }
+            function orbitDrag(dx, dy) {
+                orbit.bearing = (orbit.bearing - dx * 0.35 + 360) % 360;
+                orbit.pitch = clamp(orbit.pitch - dy * 0.25, ORBIT_PITCH_MIN, ORBIT_PITCH_MAX);
+                orbitIdleUntil = performance.now() + ORBIT_RESUME_MS;
+                if (!playing && map) render(0, false);
+            }
+
+            function flashCenterIcon(isPlaying) {
+                const el = $('flight-center-icon');
+                if (!el) return;
+                el.innerHTML = isPlaying ? ICON_PLAY : ICON_PAUSE;
+                el.classList.remove('show');
+                void el.offsetWidth;                         // animatie opnieuw starten
+                el.classList.add('show');
+                clearTimeout(iconTimer);
+                iconTimer = setTimeout(() => el.classList.remove('show'), 700);
+            }
+            function togglePlayFlash() {
+                if (!map) return;
+                window.toggleFlightPlay();
+                flashCenterIcon(playing);
+            }
+
+            // Eén set pointer-events op het canvas zelf: pins, HUD, balk en knoppen zijn andere elementen en raken dit dus nooit.
+            // Klik = weinig beweging, kort, één vinger. Slepen (360°-view) en knijpen worden hier ook afgehandeld.
+            function pinchDist() {
+                const a = Array.from(ptrs.values());
+                return a.length >= 2 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0;
+            }
+            function bindMapInput() {
+                const cv = map.getCanvas();
+                cv.style.touchAction = 'none';
+                const st = $('flight-stage');
+                cv.addEventListener('pointerdown', e => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    try { cv.setPointerCapture(e.pointerId); } catch (err) { }
+                    if (ptrs.size === 1) ptrDown = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false, multi: false };
+                    else { if (ptrDown) ptrDown.multi = true; pinchPrev = pinchDist(); }
+                });
+                cv.addEventListener('pointermove', e => {
+                    const p = ptrs.get(e.pointerId);
+                    if (!p) return;
+                    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+                    p.x = e.clientX; p.y = e.clientY;
+                    if (ptrs.size >= 2) {
+                        const d = pinchDist();
+                        if (pinchPrev > 0 && d > 0) addZoom(Math.log2(d / pinchPrev));
+                        pinchPrev = d;
+                        return;
+                    }
+                    if (!ptrDown || ptrDown.id !== e.pointerId) return;
+                    if (!ptrDown.moved && Math.hypot(e.clientX - ptrDown.x, e.clientY - ptrDown.y) > CLICK_SLOP_PX) {
+                        ptrDown.moved = true;
+                        if (viewMode === 'orbit' && st) st.classList.add('dragging');
+                    }
+                    if (ptrDown.moved && viewMode === 'orbit') orbitDrag(dx, dy);
+                });
+                const finish = e => {
+                    if (!ptrs.has(e.pointerId)) return;
+                    ptrs.delete(e.pointerId);
+                    const d = ptrDown;
+                    if (d && e.pointerId === d.id) {
+                        if (d.moved && viewMode === 'orbit') orbitIdleUntil = performance.now() + ORBIT_RESUME_MS;
+                        if (e.type === 'pointerup' && !d.moved && !d.multi && performance.now() - d.t < CLICK_MAX_MS) togglePlayFlash();
+                    }
+                    if (ptrs.size < 2) pinchPrev = 0;
+                    if (ptrs.size === 0) { ptrDown = null; if (st) st.classList.remove('dragging'); kickView(); }
+                };
+                cv.addEventListener('pointerup', finish);
+                cv.addEventListener('pointercancel', finish);
+            }
+            function onStageWheel(e) {
+                const chips = e.target.closest && e.target.closest('.flight-climbs');
+                if (chips && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;      // horizontaal door de klim-chips scrollen mag
+                e.preventDefault();                                                // de pagina zelf scrollt nooit mee
+                if (!map || !(e.target.closest && e.target.closest('#maplibre-map'))) return;
+                let dy = e.deltaY;
+                if (e.deltaMode === 1) dy *= 16; else if (e.deltaMode === 2) dy *= 400;
+                addZoom(clamp(-dy * (e.ctrlKey ? 0.012 : 0.0035), -0.8, 0.8));     // ctrl = trackpad-knijpen
+            }
+
+            function setControlsCollapsed(c, persist) {
+                const bar = $('flight-controls'), st = $('flight-stage'), tab = $('flight-controls-tab');
+                if (!bar) return;
+                controlsCollapsed = !!c;
+                bar.classList.toggle('collapsed', controlsCollapsed);
+                if (st) st.classList.toggle('controls-collapsed', controlsCollapsed);
+                if (tab) { tab.setAttribute('aria-expanded', String(!controlsCollapsed)); tab.title = controlsCollapsed ? 'Bediening tonen' : 'Bediening verbergen'; }
+                Array.from(bar.children).forEach(ch => {                          // ingeklapt: niet meer focus- of klikbaar
+                    if (ch === tab) return;
+                    if (controlsCollapsed) ch.setAttribute('inert', ''); else ch.removeAttribute('inert');
+                });
+                if (persist) { try { localStorage.setItem('flightControlsCollapsed', controlsCollapsed ? '1' : '0'); } catch (e) { } }
             }
 
             // ---------- Camera & render ----------
@@ -1953,18 +2409,30 @@
                     cam.arrow = (cam.arrow + angDiff(ab, cam.arrow) * (1 - Math.exp(-dt / ARROW_TAU)) + 360) % 360;
                 }
                 dotState = { lng: pos.lng, lat: pos.lat, arrow: cam.arrow };
+                updateGhost();
                 if (dotEl && segColors.length) {
                     const col = segColors[Math.min(segColors.length - 1, Math.floor(dist / total * segColors.length))];
                     if (col !== lastDotColor) { lastDotColor = col; dotEl.style.setProperty('--dot', col); }
                 }
+                // Camera-view: volg (vluchtcamera) of 360° (vrij rond de rider, de cam-state hierboven blijft meelopen voor een zachte terugkeer)
+                let vLng = cam.lng, vLat = cam.lat, vBear = cam.bearing, vPitch = cam.pitch;
+                if (viewMode === 'orbit') {
+                    if (!orbitC || snap) orbitC = { lng: pos.lng, lat: pos.lat };
+                    else {
+                        const a = 1 - Math.exp(-dt / CAM_POS_TAU);
+                        orbitC.lng += (pos.lng - orbitC.lng) * a; orbitC.lat += (pos.lat - orbitC.lat) * a;
+                    }
+                    vLng = orbitC.lng; vLat = orbitC.lat; vBear = orbit.bearing; vPitch = orbit.pitch;
+                }
                 const nowMs = performance.now();
                 if (snap && ease) {
-                    // eenmalige zachte sprong (klik/knop/scrub); bearing via kortste weg
+                    // eenmalige zachte sprong (klik/knop/scrub/viewwissel); bearing via kortste weg; zoom = jouw gekozen zoom
                     const b0 = map.getBearing();
                     easeUntil = nowMs + EASE_MS;
-                    map.easeTo({ center: [cam.lng, cam.lat], bearing: b0 + angDiff(cam.bearing, b0), pitch: cam.pitch, duration: EASE_MS, easing: t => t * (2 - t), essential: true });
+                    zoomCur = zoomTarget;
+                    map.easeTo({ center: [vLng, vLat], bearing: b0 + angDiff(vBear, b0), pitch: vPitch, zoom: zoomTarget, duration: EASE_MS, easing: t => t * (2 - t), essential: true });
                 } else if (nowMs >= easeUntil) {
-                    map.jumpTo({ center: [cam.lng, cam.lat], bearing: cam.bearing, pitch: cam.pitch });   // playback: precies 1 jumpTo per frame
+                    map.jumpTo({ center: [vLng, vLat], bearing: vBear, pitch: vPitch, zoom: zoomCur });   // playback: precies 1 jumpTo per frame
                 }
                 pushTrail(false);
                 updateUi(snap && !scrubbing);
@@ -1976,10 +2444,12 @@
                 // ts = rAF-tijdstempel op dezelfde klok als performance.now(), maar vsync-vast (stabieler dan now() binnen de callback)
                 const dt = lastTs ? Math.min((ts - lastTs) / 1000, DT_MAX) : 1 / 60;
                 lastTs = ts;
+                advanceView(dt);
                 if (!scrubbing) dist += metersPerSecond() * dt;
                 if (dist >= total) {
                     dist = total; playing = false; setPlayUi();
                     render(dt, false); updateUi(true); pushTrail(true);
+                    kickView();
                     return;
                 }
                 render(dt, false);
@@ -1992,7 +2462,7 @@
                 if (dist >= total - 1) { dist = 0; render(0, true); pushTrail(true); }
                 playing = true; setPlayUi(); startLoop();
             }
-            function pause() { playing = false; stopLoop(); setPlayUi(); }
+            function pause() { playing = false; stopLoop(); setPlayUi(); kickView(); }
             function seek(d, ease) {
                 const prev = dist;
                 dist = clamp(d, 0, total);
@@ -2005,6 +2475,10 @@
             // ---------- Kaart ----------
             function destroyMap() {
                 stopLoop(); playing = false;
+                setCinematic(false); clearExtras();
+                if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = 0; }
+                viewMode = 'follow'; orbitC = null; ptrs.clear(); ptrDown = null; pinchPrev = 0; setViewUi();
+                { const st0 = $('flight-stage'); if (st0) st0.classList.remove('dragging'); }
                 clearTimeout(introTimer); clearTimeout(trailTimer); trailTimer = null;
                 if (exagRaf) { cancelAnimationFrame(exagRaf); exagRaf = 0; }
                 if (resizeObs) { resizeObs.disconnect(); resizeObs = null; }
@@ -2018,7 +2492,7 @@
             function applyPadding() {
                 if (!map || typeof map.setPadding !== 'function') return;
                 const h = map.getContainer().clientHeight;
-                try { map.setPadding({ top: Math.round(h * 0.12), bottom: 0, left: 0, right: 0 }); } catch (e) { }
+                try { map.setPadding({ top: viewMode === 'orbit' ? 0 : Math.round(h * 0.12), bottom: 0, left: 0, right: 0 }); } catch (e) { }
             }
             function applyHillshade() {
                 if (!map || !map.getLayer('hills')) return;
@@ -2049,6 +2523,7 @@
                 cacheEls();
                 buildProfile();
                 dist = 0; playing = false; setPlayUi(); setBackgrounds();
+                userPlayChoice = false; zoomTarget = zoomCur = ZOOM; viewMode = 'follow'; orbitC = null; setViewUi();
                 showLoader(true);
 
                 const raster = (tiles, attr) => ({ type: 'raster', tiles, tileSize: 256, maxzoom: 19, attribution: attr });
@@ -2080,10 +2555,12 @@
                     pixelRatio: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
                 });
                 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
-                // De camera wordt automatisch gestuurd: handmatig draaien/kantelen uitgeschakeld (zoomen blijft kunnen)
-                try { map.dragRotate.disable(); } catch (e) { }
-                try { map.touchPitch && map.touchPitch.disable(); } catch (e) { }
-                try { map.touchZoomRotate.disableRotation(); } catch (e) { }
+                // Alle invoer loopt via onze eigen camera (zie bindMapInput): zo botst MapLibre's eigen gedrag niet met de
+                // jumpTo() per frame (anders wordt scroll-zoom stil geannuleerd) en blijft jouw zoom behouden.
+                ['dragRotate', 'dragPan', 'scrollZoom', 'touchZoomRotate', 'touchPitch', 'doubleClickZoom', 'boxZoom', 'keyboard'].forEach(h => {
+                    try { map[h] && map[h].disable(); } catch (e) { }
+                });
+                bindMapInput();
 
                 map.on('error', e => { console.warn('3D-kaart:', e && e.error ? e.error.message : e); if (window.NetStatus) NetStatus.tileError(); });
                 map.once('idle', () => { if (window.NetStatus) NetStatus.tilesOk(); });
@@ -2151,10 +2628,12 @@
                     map.getCanvasContainer().appendChild(dotEl);
 
                     applyPadding();
+                    buildPois();
                     render(0, true);
+                    initGhost();
 
                     let started = false;
-                    const go = () => { if (started || !map) return; started = true; clearTimeout(introTimer); showLoader(false); play(); };
+                    const go = () => { if (started || !map) return; started = true; clearTimeout(introTimer); showLoader(false); if (!userPlayChoice) play(); };
                     map.once('idle', go);
                     introTimer = setTimeout(go, 6000);
                 });
@@ -2191,9 +2670,20 @@
                 speedSetting = SPEEDS.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
                 setSpeedUi();
             };
-            window.toggleFlightPlay = function () { playing ? pause() : play(); };
+            window.toggleFlightPlay = function () { userPlayChoice = true; playing ? pause() : play(); };
+            window.setFlightView = function (m) { setViewMode(m); };
+            window.toggleFlightAutoOrbit = function () { orbitAuto = !orbitAuto; orbitIdleUntil = 0; setViewUi(); kickView(); };
+            window.toggleFlightControls = function () { setControlsCollapsed(!controlsCollapsed, true); };
             window.flyToPrevPoint = function () { if (map) seek(dist - total * 0.05, true); };
             window.flyToNextPoint = function () { if (map) seek(dist + total * 0.05, true); };
+            window.toggleFlightCinematic = function () { if (map || cinematic) setCinematic(!cinematic); };
+            window.toggleFlightGhost = function () {
+                if (!ghost) return;
+                ghostOn = !ghostOn;
+                const cb = $('flight-ghost-toggle'); if (cb) cb.checked = ghostOn;
+                setGhostUi(true);
+                updateGhost(); placeExtras(); updateUi(true);
+            };
             window.setFlightBaseStyle = function (k) {
                 if (!SKY[k]) k = 'sat';
                 baseStyle = k;
@@ -2223,15 +2713,39 @@
                     scrub.addEventListener('change', end);
                     scrub.addEventListener('input', () => { if (map) seek(total * scrub.value / 1000); });
                 }
+                const typing = e => {
+                    const t = e.target, tag = (t && t.tagName) || '';
+                    return tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !/^(range|checkbox)$/.test(t.type));
+                };
                 document.addEventListener('keydown', e => {
-                    if (!isOpen() || !map) return;
-                    const tag = (e.target && e.target.tagName) || '';
-                    if (/INPUT|SELECT|TEXTAREA/.test(tag) && e.target.type !== 'range') return;
-                    if (e.code === 'Space') { e.preventDefault(); window.toggleFlightPlay(); }
-                    else if (e.code === 'ArrowLeft') { e.preventDefault(); window.flyToPrevPoint(); }
-                    else if (e.code === 'ArrowRight') { e.preventDefault(); window.flyToNextPoint(); }
+                    if (!isOpen() || !map || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+                    const k = e.code;
+                    if (k === 'Space') { e.preventDefault(); togglePlayFlash(); }
+                    else if (k === 'ArrowLeft') { e.preventDefault(); window.flyToPrevPoint(); }
+                    else if (k === 'ArrowRight') { e.preventDefault(); window.flyToNextPoint(); }
+                    else if (/^(Digit|Numpad)[1-4]$/.test(k)) { e.preventDefault(); window.setFlightSpeed(SPEEDS[+k.slice(-1) - 1]); }
+                    else if (k === 'KeyC') { e.preventDefault(); window.toggleFlightCinematic(); }
+                    else if (k === 'KeyG') { e.preventDefault(); window.toggleFlightGhost(); }
+                    else if (k === 'KeyV') { e.preventDefault(); setViewMode(viewMode === 'orbit' ? 'follow' : 'orbit'); }
+                    else if (k === 'Escape' && cinematic) { e.preventDefault(); setCinematic(false); }
                 });
-                setSpeedUi(); setPlayUi();
+                // Spatie op een gefocuste knop activeert die pas bij keyup (Firefox): dat voorkomen we, anders dubbele toggle
+                document.addEventListener('keyup', e => {
+                    if (e.code === 'Space' && isOpen() && map && !typing(e)) e.preventDefault();
+                });
+                const gcb = $('flight-ghost-toggle');
+                if (gcb) gcb.addEventListener('change', () => { if (gcb.checked !== ghostOn) window.toggleFlightGhost(); });
+                const fv = $('view-3d-flight');
+                if (fv) { fv.addEventListener('pointermove', pokeCineExit); fv.addEventListener('pointerdown', pokeCineExit); }
+                const onFs = () => { if (!fsElement() && cinematic) setCinematic(false); };   // Esc in volledig scherm sluit ook de cinematic modus
+                document.addEventListener('fullscreenchange', onFs);
+                document.addEventListener('webkitfullscreenchange', onFs);
+                const stage = $('flight-stage');
+                if (stage) stage.addEventListener('wheel', onStageWheel, { passive: false });
+                let savedCollapsed = false;
+                try { savedCollapsed = localStorage.getItem('flightControlsCollapsed') === '1'; } catch (e) { }
+                setControlsCollapsed(savedCollapsed, false);
+                setSpeedUi(); setPlayUi(); setViewUi();
             }
 
             window.addEventListener('load', () => {

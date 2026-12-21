@@ -1743,7 +1743,7 @@ function renderDashChart({ canvasId, key, activities, metric, cumulative, axisTi
                 backgroundColor: isCurrent ? dashRgba(DASH_COLORS.all, 0.1) : 'transparent',
                 borderWidth: isCurrent ? 3 : 2, borderDash: isCurrent ? [] : [5, 5],
                 fill: isCurrent, tension: 0.3, pointRadius: isCurrent ? 4 : 0,
-                order: isCurrent ? 0 : 3, breakdown: { ride, run }
+                order: isCurrent ? 0 : 3
             });
             if (isCurrent) {
                 ['ride', 'run'].forEach(sp => datasets.push({
@@ -1779,14 +1779,10 @@ function renderDashChart({ canvasId, key, activities, metric, cumulative, axisTi
                 plugins: {
                     legend: { position: 'top', labels: { color: textColor, usePointStyle: true, padding: 16 } },
                     tooltip: {
+                        // Alleen lijnen die echt zichtbaar zijn (niet via de legenda uitgezet, geen toekomstpunt)
+                        filter: item => item.parsed.y !== null && item.chart.isDatasetVisible(item.datasetIndex),
                         callbacks: {
-                            label: c => c.parsed.y === null ? null : `${c.dataset.label}: ${c.parsed.y} ${unit}`,
-                            // Bij "Totaal" van eerdere jaren: toon erbij wat fietsen en hardlopen was
-                            afterLabel: c => {
-                                const b = c.dataset.breakdown;
-                                if (!b || b.ride[c.dataIndex] === null) return '';
-                                return `   Fietsen: ${b.ride[c.dataIndex]} ${unit}\n   Hardlopen: ${b.run[c.dataIndex]} ${unit}`;
-                            }
+                            label: c => `${c.dataset.label}: ${c.parsed.y} ${unit}`
                         }
                     }
                 },
