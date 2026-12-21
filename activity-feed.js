@@ -128,11 +128,11 @@
 
     // ---------- filters & sortering ----------
     const SPORT = {
-        run: { badge: 'Run', plural: 'runs', dist: [5, 10], distLabels: ['Alle afstanden', 'Korter dan 5 km', '5–10 km', 'Langer dan 10 km'], decimals: 2 },
-        ride: { badge: 'Fietsrit', plural: 'ritten', dist: [30, 60], distLabels: ['Alle afstanden', 'Korter dan 30 km', '30–60 km', 'Langer dan 60 km'], decimals: 1 }
+        run: { badge: 'Run', plural: 'runs', dist: [5, 10], elev: [50, 150], distLabels: ['Alle afstanden', 'Korter dan 5 km', '5–10 km', 'Langer dan 10 km'], decimals: 2 },
+        ride: { badge: 'Fietsrit', plural: 'ritten', dist: [30, 60], elev: [250, 750], distLabels: ['Alle afstanden', 'Korter dan 30 km', '30–60 km', 'Langer dan 60 km'], decimals: 1 }
     };
     const SORTS = [
-        ['new', 'Nieuwste eerst'], ['old', 'Oudste eerst'], ['dist', 'Langste afstand'], ['fast', 'Snelste gemiddelde']
+        ['new', 'Nieuwste eerst'], ['old', 'Oudste eerst'], ['dist', 'Langste afstand'], ['fast', 'Snelste gemiddelde'], ['climb', 'Meeste hoogtemeters'], ['flat', 'Minste hoogtemeters']
     ];
     const feeds = new WeakMap();
 
@@ -152,12 +152,23 @@
             if (st.dist === 'gt' && !(km > cfg.dist[1])) return false;
             if (st.hr === 'with' && !hasHr(a)) return false;
             if (st.hr === 'without' && hasHr(a)) return false;
+            if (st.elev !== 'all') {
+                const hm = parseFloat(s.elevationGain);
+                if (!Number.isFinite(hm)) return false;
+                if (st.elev === 'lt' && !(hm < cfg.elev[0])) return false;
+                if (st.elev === 'mid' && !(hm >= cfg.elev[0] && hm <= cfg.elev[1])) return false;
+                if (st.elev === 'gt' && !(hm > cfg.elev[1])) return false;
+            }
             return true;
         });
     }
     function applySort(st, list) {
         const t = a => new Date(a.summary.rideDate).getTime() || 0;
+        // ritten zonder hoogtegegevens komen bij beide richtingen achteraan
+        const hm = (a, missing) => { const v = parseFloat(a.summary.elevationGain); return Number.isFinite(v) ? v : missing; };
         const cmp = {
+            climb: (a, b) => hm(b, -1) - hm(a, -1),
+            flat: (a, b) => hm(a, 1e9) - hm(b, 1e9),
             new: (a, b) => t(b) - t(a),
             old: (a, b) => t(a) - t(b),
             dist: (a, b) => num(b.summary.distanceKm) - num(a.summary.distanceKm),
@@ -176,6 +187,10 @@
             <select class="input-select" data-f="dist" aria-label="Afstand">
                 <option value="all">${cfg.distLabels[0]}</option><option value="lt">${cfg.distLabels[1]}</option>
                 <option value="mid">${cfg.distLabels[2]}</option><option value="gt">${cfg.distLabels[3]}</option>
+            </select>
+            <select class="input-select" data-f="elev" aria-label="Hoogtemeters">
+                <option value="all">Alle hoogtemeters</option><option value="lt">Minder dan ${cfg.elev[0]} hm</option>
+                <option value="mid">${cfg.elev[0]}–${cfg.elev[1]} hm</option><option value="gt">Meer dan ${cfg.elev[1]} hm</option>
             </select>
             <select class="input-select" data-f="hr" aria-label="Hartslag">
                 <option value="all">Alle hartslag</option><option value="with">Met hartslag</option><option value="without">Zonder hartslag</option>
@@ -277,7 +292,7 @@
         const cfg = SPORT[sport];
         let st = feeds.get(listEl);
         if (!st) {
-            st = { q: '', period: 'all', dist: 'all', hr: 'all', sort: 'new', shown: PAGE_SIZE, acts: [] };
+            st = { q: '', period: 'all', dist: 'all', hr: 'all', elev: 'all', sort: 'new', shown: PAGE_SIZE, acts: [] };
             feeds.set(listEl, st);
             listEl.className = 'af-grid';
             buildToolbar(listEl, st, cfg);
@@ -301,7 +316,7 @@
         if (!filtered.length) {
             listEl.innerHTML = '<div class="empty-state">Geen activiteiten voor deze filters.<br><button type="button" class="btn-secondary btn-small af-reset" style="margin-top:12px;">Filters wissen</button></div>';
             listEl.querySelector('.af-reset').addEventListener('click', () => {
-                Object.assign(st, { q: '', period: 'all', dist: 'all', hr: 'all', shown: PAGE_SIZE });
+                Object.assign(st, { q: '', period: 'all', dist: 'all', hr: 'all', elev: 'all', shown: PAGE_SIZE });
                 st.bar.querySelector('.af-search').value = '';
                 st.bar.querySelectorAll('select[data-f]').forEach(sel => { if (sel.dataset.f !== 'sort') sel.value = 'all'; });
                 st.draw();

@@ -1597,8 +1597,8 @@
             const TERRAIN_MIN = 1, TERRAIN_MAX = 5;
             const UI_MS = 80;                     // HUD-tekst, slider, profiel: ~12 Hz
             const TRAIL_MS = 90;                  // gereden lijn bijwerken: ~11 Hz (marker + camera blijven 60 fps)
-            const MAX_PIXEL_RATIO = 1.5;          // ~44% minder pixels dan 2x
-            const DEM_MAXZOOM = 14;               // terrein-DEM (bronresolutie is toch ~10-30 m)
+            const MAX_PIXEL_RATIO = 1.5;          // beperkt het GPU-geheugen
+            const DEM_MAXZOOM = 12;               // terrein-DEM (bronresolutie is toch ~10-30 m)
             const GRID_MIN_STEP = 5, GRID_MAX_PTS = 9000;     // uniform afstandsraster langs de route
             const SMOOTH_PATH_M = 8, SMOOTH_CAM_M = 70, SMOOTH_ELEV_M = 50;
             const SKY = {
@@ -1903,6 +1903,7 @@
                 const dtUi = Math.min(0.5, Math.max(0.001, (now - (uiTs || now - UI_MS)) / 1000));
                 uiTs = now;
                 if (headEl) profW = headEl.parentNode.clientWidth;
+                if (playing && now - warmTs > 1000) { warmTs = now; warm(dist, dist + Math.max(1500, metersPerSecond() * 10)); }
                 const p = total ? dist / total : 0;
                 if (els.scrub && !scrubbing) {
                     const v = Math.round(p * 1000);
@@ -1948,7 +1949,7 @@
             function pushTrail() { if (map) map.triggerRepaint(); }
             function drawTrail() {
                 if (!trailCv || !cam || !viewW) return;
-                const r = Math.min(window.devicePixelRatio || 1, 1.5);
+                const r = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
                 const w = Math.round(viewW * r), h = Math.round(viewH * r);
                 if (trailCv.width !== w || trailCv.height !== h) { trailCv.width = w; trailCv.height = h; }
                 const g = trailCv.getContext('2d');
@@ -2249,6 +2250,7 @@
                     if (fsElement() && ex) { try { const r = ex.call(document); if (r && r.catch) r.catch(() => { }); } catch (e) { } }
                 }
                 requestAnimationFrame(() => { if (map) { map.resize(); applyPadding(); } });
+                if (on) bufferThenResume();
             }
 
             // ---------- UX: zoom, camera-views, klik = play/pause, inklapbare balk ----------
@@ -2403,6 +2405,57 @@
                 if (persist) { try { localStorage.setItem('flightControlsCollapsed', controlsCollapsed ? '1' : '0'); } catch (e) { } }
             }
 
+            // ---------- Tegels vooraf in de browsercache zetten ----------
+            // Alleen satelliet en DEM: de OSM-tegelserver verbiedt prefetching.
+            const warmed = new Set();
+            let warmQ = [], warmActive = 0, warmTs = 0, holdTok = 0;
+            async function warmWorker() {
+                warmActive++;
+                while (warmQ.length && map) {
+                    const u = warmQ.shift();
+                    try { await (await fetch(u, { priority: 'low' })).blob(); } catch (e) { warmed.delete(u); }
+                }
+                warmActive--;
+            }
+            function warm(a, b) {
+                const z = Math.min(19, Math.round(zoomTarget + 1)), list = [];
+                const dem = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+                const jobs = [[dem, 12], [dem, 11]];
+                if (baseStyle === 'sat') {
+                    const sat = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+                    jobs.push([sat, z], [sat, z - 1], [sat, z - 2]);
+                }
+                for (let d = a; d <= Math.min(b, total); d += 200) {
+                    const ll = posLL(d), rad = ll[1] * Math.PI / 180;
+                    jobs.forEach(([tpl, tz]) => {
+                        const n = Math.pow(2, tz), x = Math.floor((ll[0] + 180) / 360 * n);
+                        const y = Math.floor((1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2 * n);
+                        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+                            const u = tpl.replace('{z}', tz).replace('{x}', x + dx).replace('{y}', y + dy);
+                            if (!warmed.has(u)) { warmed.add(u); list.push(u); }
+                        }
+                    });
+                }
+                warmQ.forEach(u => warmed.delete(u));          // achterhaalde wachtrij vervangen
+                warmQ = list;
+                const workers = [];
+                while (warmActive < 4 && warmQ.length) workers.push(warmWorker());
+                return Promise.all(workers);
+            }
+            // Cinematic: even bufferen tot de kaart scherp is (max. ~4 s)
+            function bufferThenResume() {
+                if (!map || !playing) return;
+                pause(); showLoader(true);
+                const tok = holdTok, m = map, t0 = performance.now();
+                const check = () => {
+                    if (map !== m || tok !== holdTok) { showLoader(false); return; }   // zelf al bediend
+                    const t = performance.now() - t0;
+                    if (t > 4000 || (t > 700 && m.areTilesLoaded())) { showLoader(false); play(); }
+                    else setTimeout(check, 100);
+                };
+                check();
+            }
+
             // ---------- Camera & render ----------
             function render(dt, snap, ease) {
                 if (!map || nGrid < 2) return;
@@ -2484,9 +2537,9 @@
             function play() {
                 if (!map || nGrid < 2) return;
                 if (dist >= total - 1) { dist = 0; render(0, true); pushTrail(true); }
-                playing = true; setPlayUi(); startLoop();
+                holdTok++; playing = true; setPlayUi(); startLoop();
             }
-            function pause() { playing = false; stopLoop(); setPlayUi(); kickView(); }
+            function pause() { holdTok++; playing = false; stopLoop(); setPlayUi(); kickView(); }
             function seek(d, ease) {
                 const prev = dist;
                 dist = clamp(d, 0, total);
@@ -2554,7 +2607,7 @@
 
                 const raster = (tiles, attr) => ({ type: 'raster', tiles, tileSize: 256, maxzoom: 19, attribution: attr });
                 const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
-                // Let op: MapLibre waarschuwt zelf dat hillshade + terrein op dezelfde DEM-bron de kwaliteit verlaagt, dus blijven het twee bronnen
+                // Geen hillshade: spaart dubbele DEM-texturen en framebuffers in het GPU-geheugen
                 map = new maplibregl.Map({
                     container: 'maplibre-map',
                     style: {
@@ -2564,7 +2617,6 @@
                             'base-sat': raster(['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], 'Tiles © Esri'),
                             'base-dark': raster(['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'], '© CARTO © OpenStreetMap'),
                             dem: { type: 'raster-dem', tiles: demTiles, tileSize: 256, encoding: 'terrarium', maxzoom: DEM_MAXZOOM },
-                            'dem-hs': { type: 'raster-dem', tiles: demTiles, tileSize: 256, encoding: 'terrarium', maxzoom: 13 }
                         },
                         layers: ['osm', 'sat', 'dark'].map(k => ({
                             id: 'base-' + k, type: 'raster', source: 'base-' + k,
@@ -2575,10 +2627,17 @@
                     },
                     center: [gLng[0], gLat[0]],
                     zoom: ZOOM, pitch: PITCH_BASE, maxPitch: 75, bearing: 0,
-                    fadeDuration: 0, antialias: (window.devicePixelRatio || 1) < 1.5, attributionControl: false,
-                    maxTileCacheSize: 512,          // meer tegels in het geheugen: minder herladen na terugspoelen/scrubben
+                    fadeDuration: 0, antialias: false, attributionControl: false,
+                    maxTileCacheSize: 150, maxTileCacheZoomLevels: 4,          // meer tegels in het geheugen: minder herladen na terugspoelen/scrubben
                     refreshExpiredTiles: false, renderWorldCopies: false,
                     pixelRatio: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
+                });
+                const glMap = map;
+                glMap.getCanvas().addEventListener('webglcontextlost', e => {
+                    e.preventDefault();
+                    if (map !== glMap) return;                 // bv. bij het bewust sluiten van de kaart
+                    pause(); stopLoop(); showLoader(false);
+                    if (window.showToast) window.showToast('3D-vlucht gestopt: het GPU-geheugen raakte vol. Herlaad de pagina en sluit zo nodig andere tabbladen.', 'error', 10000);
                 });
                 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
                 // Alle invoer loopt via onze eigen camera (zie bindMapInput): zo botst MapLibre's eigen gedrag niet met de
@@ -2612,16 +2671,6 @@
                         } catch (e) { }
                     }
 
-                    // Hillshade over alle kaarttypes (eigen DEM-bron), onder de routelijnen
-                    map.addLayer({
-                        id: 'hills', type: 'hillshade', source: 'dem-hs',
-                        paint: {
-                            'hillshade-exaggeration': HILL[baseStyle] || 0.4,
-                            'hillshade-shadow-color': '#0d1520', 'hillshade-highlight-color': '#fff6e0',
-                            'hillshade-accent-color': '#1f2b3a', 'hillshade-illumination-direction': 315
-                        }
-                    });
-
                     const lay = { 'line-join': 'round', 'line-cap': 'round' };
                     // Nog te rijden route (statisch): duidelijk wit met een donkere casing, ook zichtbaar op lichte wegen en velden
                     map.addSource('flight-path', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: futureLine } } });
@@ -2651,8 +2700,9 @@
 
                     let started = false;
                     const go = () => { if (started || !map) return; started = true; clearTimeout(introTimer); showLoader(false); if (!userPlayChoice) play(); };
-                    map.once('idle', go);
-                    introTimer = setTimeout(go, 6000);
+                    const m = map, idle = new Promise(res => m.once('idle', res));
+                    Promise.all([idle, warm(0, Math.max(1500, metersPerSecond() * 10))]).then(() => { if (map === m) go(); });
+                    introTimer = setTimeout(go, 8000);
                 });
             }
 

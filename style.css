@@ -1454,7 +1454,7 @@ html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
 #maplibre-map .maplibregl-ctrl-attrib { font-size: 10px; }
 
 /* Atmosferische waas aan de horizon (MapLibre 3.x heeft geen eigen sky/fog) */
-.flight-haze { position: absolute; inset: 0 0 auto 0; height: 46%; z-index: 2; pointer-events: none;
+.flight-haze { position: absolute; inset: 0 0 auto 0; height: 52%; z-index: 2; pointer-events: none;
     background: linear-gradient(180deg, color-mix(in srgb, var(--haze) 92%, transparent) 0%, color-mix(in srgb, var(--haze) 55%, transparent) 22%, color-mix(in srgb, var(--haze) 18%, transparent) 60%, transparent 100%); }
 .flight-stage.native-sky .flight-haze { opacity: 0.25; }
 
